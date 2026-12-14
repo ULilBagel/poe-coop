@@ -277,9 +277,7 @@ namespace PoECoop.Sync
             }
 
             TacticalModeManager manager = TacticalModeManager.Instance;
-            int currentEpoch = TacticalStateSync.CurrentEpoch;
-            int currentEventId = TacticalStateSync.CurrentEventId;
-            if (expectedEpoch != currentEpoch || expectedEventId != currentEventId)
+            if (!TacticalStateSync.MatchesHostEvent(expectedEpoch, expectedEventId))
             {
                 Complete(sender, requests, requestId, kind, Result.Stale);
                 return;
@@ -296,7 +294,7 @@ namespace PoECoop.Sync
                 return;
             }
 
-            if (_previewPlayerId >= 0 && (_previewEpoch != currentEpoch || _previewEventId != currentEventId))
+            if (_previewPlayerId >= 0 && (_previewEpoch != expectedEpoch || _previewEventId != expectedEventId))
                 _previewPlayerId = -1;
 
             switch (kind)
@@ -328,7 +326,7 @@ namespace PoECoop.Sync
                         Complete(sender, requests, requestId, kind, Result.Delay);
                     else
                     {
-                        if (!Coalesced(requests, kind, currentEpoch, currentEventId,
+                        if (!Coalesced(requests, kind, expectedEpoch, expectedEventId,
                             actorId, "", -1, 0))
                         {
                             ExecuteRemote(() =>
@@ -336,7 +334,7 @@ namespace PoECoop.Sync
                                 manager.RemoveLongCastPreviews();
                                 manager.CreateDelayedTurnPreview(member, TacticalModeSettingsComponent.DelayTurnStep);
                             });
-                            AcceptPreview(sender, requests, requestId, kind, actorId, currentEpoch, currentEventId);
+                            AcceptPreview(sender, requests, requestId, kind, actorId, expectedEpoch, expectedEventId);
                         }
                         else Complete(sender, requests, requestId, kind, Result.Accepted);
                     }
@@ -352,7 +350,7 @@ namespace PoECoop.Sync
                     else
                     {
                         bool validRecovery = true;
-                        bool coalesced = Coalesced(requests, kind, currentEpoch, currentEventId,
+                        bool coalesced = Coalesced(requests, kind, expectedEpoch, expectedEventId,
                             actorId, abilityName, displayId, occurrence);
                         if (!coalesced)
                         {
@@ -379,15 +377,15 @@ namespace PoECoop.Sync
                             Complete(sender, requests, requestId, kind, Result.Invalid);
                         }
                         else if (coalesced) Complete(sender, requests, requestId, kind, Result.Accepted);
-                        else AcceptPreview(sender, requests, requestId, kind, actorId, currentEpoch, currentEventId);
+                        else AcceptPreview(sender, requests, requestId, kind, actorId, expectedEpoch, expectedEventId);
                     }
                     break;
                 case Kind.CancelPreviews:
-                    if (!Coalesced(requests, kind, currentEpoch, currentEventId,
+                    if (!Coalesced(requests, kind, expectedEpoch, expectedEventId,
                         actorId, "", -1, 0))
                     {
                         if (_previewPlayerId == sender.Id && _previewActor == actorId
-                            && _previewEpoch == currentEpoch && _previewEventId == currentEventId)
+                            && _previewEpoch == expectedEpoch && _previewEventId == expectedEventId)
                         {
                             ExecuteRemote(() =>
                             {

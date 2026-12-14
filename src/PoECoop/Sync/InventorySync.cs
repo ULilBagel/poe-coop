@@ -497,9 +497,12 @@ namespace PoECoop.Sync
                 if (existing.Inventory == inventory) return;
                 if (existing.Inventory != null) existing.Inventory.OnChanged -= OnInventoryChanged;
             }
+            // A replacement component with the same ID must outpace the previous revision.
+            // The first hash of the replacement advances it in MarkDirty.
             var tracked = new TrackedInventory
             {
                 Inventory = inventory,
+                Revision = existing?.Revision ?? 0,
                 Kind = kind,
                 Id = id,
                 Owner = actor,
@@ -517,7 +520,13 @@ namespace PoECoop.Sync
                 if (existing.Equipment == equipment) return;
                 if (existing.Equipment != null) existing.Equipment.OnEquipmentChanged -= OnEquipmentChanged;
             }
-            var tracked = new TrackedEquipment { Equipment = equipment, Actor = actor, Dirty = true };
+            var tracked = new TrackedEquipment
+            {
+                Equipment = equipment,
+                Actor = actor,
+                Revision = existing?.Revision ?? 0,
+                Dirty = true,
+            };
             _equipment[actor] = tracked;
             equipment.OnEquipmentChanged += OnEquipmentChanged;
         }
@@ -548,6 +557,8 @@ namespace PoECoop.Sync
         /// Sends every changed inventory and equipment set, plus the ones whose integrity refresh is due.
         /// A forced pass refreshes everything now; afterwards each one keeps its own slot in the refresh
         /// interval, so the periodic refreshes no longer leave as one burst.
+        /// A periodic repair gets a fresh group for page assembly, but retains the revision.
+        /// Incrementing it would invalidate a guest drag every three seconds without an item change.
         /// </summary>
         private void SendChanged(bool forced, float now, int targetPlayerId, bool reschedule)
         {
@@ -567,7 +578,7 @@ namespace PoECoop.Sync
                     MarkDirty(tracked);
                 }
                 bool refresh = !tracked.Dirty && (forced || now >= tracked.RefreshAt);
-                if (refresh) Touch(tracked);
+                if (refresh) Touch(tracked, forced);
                 if (!tracked.Dirty)
                 {
                     skipped++;
@@ -589,7 +600,7 @@ namespace PoECoop.Sync
                     MarkDirty(tracked);
                 }
                 bool refresh = !tracked.Dirty && (forced || now >= tracked.RefreshAt);
-                if (refresh) Touch(tracked);
+                if (refresh) Touch(tracked, forced);
                 if (!tracked.Dirty)
                 {
                     skipped++;
@@ -783,8 +794,9 @@ namespace PoECoop.Sync
                 _worldReady = false;
             }
             if (_appliedInventories.TryGetValue(page.InventoryId, out int applied) && page.Revision < applied) return;
-            if (!_assemblies.TryGetValue(page.InventoryId, out InventoryAssembly assembly)
-                || assembly.Epoch != page.Epoch || assembly.Revision != page.Revision
+            _assemblies.TryGetValue(page.InventoryId, out InventoryAssembly assembly);
+            if (assembly != null && assembly.Epoch == page.Epoch && page.Revision < assembly.Revision) return;
+            if (assembly == null || assembly.Epoch != page.Epoch || assembly.Revision != page.Revision
                 || assembly.MutationGroup != page.MutationGroup)
             {
                 // A snapshot that replaces one still waiting for its items inherits the wait already earned.
@@ -1004,8 +1016,13 @@ namespace PoECoop.Sync
                 _appliedEquipment.Clear();
                 _worldReady = false;
             }
-            if (_appliedEquipment.TryGetValue(record.Actor, out int applied) && record.Revision <= applied) return;
-            if (_pendingEquipment.TryGetValue(record.Actor, out EquipmentRecord waiting)) record.Delay = waiting.Delay;
+            // Equal revisions still check for local drift, just like inventory pages.
+            if (_appliedEquipment.TryGetValue(record.Actor, out int applied) && record.Revision < applied) return;
+            if (_pendingEquipment.TryGetValue(record.Actor, out EquipmentRecord waiting))
+            {
+                if (record.Revision < waiting.Revision) return;
+                record.Delay = waiting.Delay;
+            }
             _pendingEquipment[record.Actor] = record;
             if (!TryApplyEquipment(record))
                 Backoff(ref record.Delay, ref record.NextAttempt, record.Costly, Time.unscaledTime);
@@ -1369,16 +1386,16 @@ namespace PoECoop.Sync
             _nextSend = 0f;
         }
 
-        private void Touch(TrackedInventory tracked)
+        private void Touch(TrackedInventory tracked, bool advanceRevision = true)
         {
-            tracked.Revision = Next(tracked.Revision);
+            if (advanceRevision) tracked.Revision = Next(tracked.Revision);
             tracked.MutationGroup = Guid.NewGuid();
             tracked.Dirty = true;
         }
 
-        private void Touch(TrackedEquipment tracked)
+        private void Touch(TrackedEquipment tracked, bool advanceRevision = true)
         {
-            tracked.Revision = Next(tracked.Revision);
+            if (advanceRevision) tracked.Revision = Next(tracked.Revision);
             tracked.MutationGroup = Guid.NewGuid();
             tracked.Dirty = true;
         }
@@ -1440,7 +1457,7 @@ namespace PoECoop.Sync
         /// </summary>
         private static ulong InventoryHash(BaseInventory inventory)
         {
-            ulong hash = HashSeed;
+            ulong hash = ItemRegistry.Mix(HashSeed, unchecked((ulong)BoundedMaxItems(inventory.MaxItems)));
             PlayerInventory player = inventory as PlayerInventory;
             if (player != null)
                 hash = ItemRegistry.Mix(ItemRegistry.Mix(hash, player.currencyTotalValue.v), (ulong)player.CampingSuppliesTotal);

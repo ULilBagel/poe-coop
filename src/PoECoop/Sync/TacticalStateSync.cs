@@ -483,6 +483,18 @@ namespace PoECoop.Sync
             return GameState.IsInGameSession && !GameState.IsLoading && GameState.Option != null;
         }
 
+        // Session dispatch precedes HostUpdate, and an earlier command in the same
+        // batch can advance the turn. Only accept an event already known to the host.
+        internal static bool MatchesHostEvent(int epoch, int eventId)
+        {
+            TacticalStateSync self = s_instance;
+            if (self == null || !self._session.IsHost || !CanCapture() || epoch != self._epoch
+                || !TacticalModeManager.IsTacticalModeEnabled || TacticalModeManager.Instance == null)
+                return false;
+            TacticalEvent current = TacticalModeManager.Instance.CurrentEvent;
+            return current != null && self._eventIds.TryGetValue(current, out int id) && id == eventId;
+        }
+
         private void UpdateHostToken()
         {
             if (!CanCapture() || !TacticalModeManager.IsTacticalModeEnabled || TacticalModeManager.Instance == null)

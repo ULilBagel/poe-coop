@@ -481,8 +481,9 @@ namespace PoECoop.Sync
 
         // ---- host registration and capture ----
 
-        private static Guid ReadSavedId(GameObject obj)
+        internal static Guid ReadSavedId(GameObject obj)
         {
+            if (obj == null) return Guid.Empty;
             var instance = obj.GetComponent<InstanceID>();
             return instance != null ? ReadSavedId(instance) : Guid.Empty;
         }
@@ -1463,10 +1464,11 @@ namespace PoECoop.Sync
             }
         }
 
-        private Guid DiagnosticId(GameObject obj)
+        /// <summary>Observing a local object must not announce it to connected players.</summary>
+        internal static Guid DiagnosticId(GameObject obj)
         {
             if (obj == null) return Guid.Empty;
-            return _byObject.TryGetValue(obj, out Guid id) ? id : ReadSavedId(obj);
+            return s_instance != null && s_instance._byObject.TryGetValue(obj, out Guid id) ? id : ReadSavedId(obj);
         }
 
         private string SceneName()

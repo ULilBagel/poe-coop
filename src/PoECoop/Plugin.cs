@@ -127,6 +127,9 @@ namespace PoECoop
                 GameState.Option.SetOption(GameOption.BoolOption.SCREEN_EDGE_SCROLLING, false);
 
             DevTools.UpdateTrace("session");
+            // Guest input already on the stack belongs to the event shown before processing packets.
+            int inputEpoch = TacticalStateSync.CurrentEpoch;
+            int inputEventId = TacticalStateSync.CurrentEventId;
             _session.Update(now);
             DevTools.UpdateTrace("flow");
             _flow.Update(now);
@@ -159,7 +162,7 @@ namespace PoECoop
             _combatLog.Update(now);
             _abilityStates.Update(now);
             _ownership.Update();
-            _orders.Collect();
+            _orders.Collect(inputEpoch, inputEventId);
             _steam.Update();
             _overlay.Update();
             if (PerfStats.Enabled) EndPerfFrame();
