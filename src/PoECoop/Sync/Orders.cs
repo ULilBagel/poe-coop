@@ -160,9 +160,15 @@ namespace PoECoop.Sync
         }
 
         /// <summary>Call once per frame.</summary>
-        public void Collect()
+        public void Collect() => Collect(TacticalStateSync.CurrentEpoch, TacticalStateSync.CurrentEventId);
+
+        internal void Collect(int inputEpoch, int inputEventId)
         {
             if (!Plugin.IsMirroring) return;
+            // Drain stale orders as usual, but never send them under a different event.
+            // Outside tactical events an epoch change alone does not invalidate input.
+            bool sameEvent = inputEventId == TacticalStateSync.CurrentEventId
+                && (inputEventId == 0 || inputEpoch == TacticalStateSync.CurrentEpoch);
             bool queued = GameInput.GetControl(MappedControl.QUEUE);
             foreach (PartyMemberAI member in PartyMemberAI.PartyMembers)
             {
@@ -187,7 +193,7 @@ namespace PoECoop.Sync
                         });
                 }
 
-                if (_ownership.IsMine(member))
+                if (sameEvent && _ownership.IsMine(member))
                     foreach (PendingOrder order in pending) SendOrder(member, order.State, order.Queued);
 
                 foreach (PendingOrder order in pending)
@@ -480,13 +486,21 @@ namespace PoECoop.Sync
             }
             AIStateManager states = member.StateManager;
             if (states == null || !member.IsControllable) return; // dead, unconscious or not in play
+            // CancelAllActions checks party combat even for members without a queued turn.
             bool tactical = TacticalModeManager.IsTacticalModeEnabled
-                && TacticalModeManager.IsInTacticalCombat(member);
+                && (TacticalModeManager.IsInTacticalCombat(member)
+                    || kind == Kind.Stop && TacticalModeManager.IsInTacticalCombat());
+            // A delayed tactical command must not become a real-time command after combat.
+            if ((tactical || expectedEpoch != 0 || expectedCurrentEventId != 0)
+                && !TacticalStateSync.MatchesHostEvent(expectedEpoch, expectedCurrentEventId))
+            {
+                Refuse(sender, "sent a stale tactical order");
+                return;
+            }
             if (tactical)
             {
                 queued = false;
-                if (kind != Kind.Stop && !ValidateTacticalTurn(sender, member, expectedEpoch, expectedCurrentEventId))
-                    return;
+                if (!ValidateTacticalTurn(sender, member, kind)) return;
             }
             Plugin.Log.LogInfo("Order from " + sender.Name + ": " + CharacterStats.Name(member) + " " + kind + (queued ? " (queued)" : ""));
 
@@ -597,23 +611,18 @@ namespace PoECoop.Sync
             }
         }
 
-        private bool ValidateTacticalTurn(PlayerInfo sender, PartyMemberAI member,
-            int expectedEpoch, int expectedCurrentEventId)
+        private bool ValidateTacticalTurn(PlayerInfo sender, PartyMemberAI member, Kind kind)
         {
-            if (expectedEpoch != TacticalStateSync.CurrentEpoch
-                || expectedCurrentEventId != TacticalStateSync.CurrentEventId)
-            {
-                Refuse(sender, "sent a stale tactical order");
-                return false;
-            }
             TacticalModeManager manager = TacticalModeManager.Instance;
-            if (manager == null || manager.WhoseTurn != member
-                || !(manager.CurrentEvent is TacticalTurnEvent turn) || !turn.IsActive || turn.Actor != member)
-            {
-                Refuse(sender, "sent an order outside the character's turn");
-                return false;
-            }
-            return true;
+            // CancelAllActions permits the current actor to stop during animations, when WhoseTurn is null.
+            if (manager != null && (kind == Kind.Stop
+                ? manager.CurrentActor != null && manager.CurrentActor.gameObject == member.gameObject
+                : manager.WhoseTurn == member && manager.CurrentEvent is TacticalTurnEvent turn
+                    && turn.IsActive && turn.Actor == member))
+                return true;
+
+            Refuse(sender, "sent an order outside the character's turn");
+            return false;
         }
 
         private static void ReadAbilityKey(MessageReader reader, out string name, out int displayId, out int occurrence)

@@ -718,7 +718,7 @@ namespace PoECoop
             Vector3 home = GameState.s_playerCharacter.transform.position;
             for (int leg = 0; ; leg++)
             {
-                if (InLevel && (session.IsHost || session.IsGuest))
+                if (InLevel && (session.IsHost || session.IsGuest) && !TacticalModeManager.IsInTacticalCombat())
                 {
                     if (session.IsHost && TimeController.Instance != null) TimeController.Instance.Paused = false;
                     Vector3 offset = (leg % 2 == 0 ? new Vector3(4f, 0f, 0f) : new Vector3(0f, 0f, 0f));
@@ -728,6 +728,8 @@ namespace PoECoop
                         if (member == null || member.StateManager == null) continue;
                         n++;
                         if (!s_ownership.IsMine(member)) continue;
+                        // A character can have turns scheduled before the party combat flag is set.
+                        if (TacticalModeManager.IsTacticalModeEnabled && TacticalModeManager.IsInTacticalCombat(member)) continue;
                         Move move = AIStateManager.StatePool.Allocate<Move>();
                         member.StateManager.PushState(move, true);
                         move.Destination = home + offset + new Vector3(0f, 0f, 1.5f * (n - 1));
@@ -2853,15 +2855,15 @@ namespace PoECoop
 
         private static string SavedInstanceId(GameObject obj)
         {
-            InstanceID id = obj != null ? obj.GetComponent<InstanceID>() : null;
-            return id != null ? id.Guid.ToString() : "";
+            // InstanceID.Guid generates a new value when none was saved.
+            Guid id = EntityRegistry.ReadSavedId(obj);
+            return id != Guid.Empty ? id.ToString() : "";
         }
 
         private static string NetworkEntityId(GameObject obj)
         {
-            if (obj == null) return "";
-            Guid id = EntityRegistry.NetworkId(obj);
-            return id != Guid.Empty ? id.ToString() : SavedInstanceId(obj);
+            Guid id = EntityRegistry.DiagnosticId(obj);
+            return id != Guid.Empty ? id.ToString() : "";
         }
 
         private static string NetworkItemId(Item item)

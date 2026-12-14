@@ -275,13 +275,30 @@ namespace PoECoop.Patches
         }
     }
 
+    // ReloadInventory calls Select to display the current set, without player input.
+    [HarmonyPatch(typeof(UIInventoryWeaponSetManager), nameof(UIInventoryWeaponSetManager.ReloadInventory))]
+    internal static class UIInventoryWeaponSetManager_ReloadInventory
+    {
+        [ThreadStatic] private static bool _isReloading;
+        internal static bool IsReloading => _isReloading;
+
+        private static void Prefix(out bool __state)
+        {
+            __state = _isReloading;
+            _isReloading = true;
+        }
+
+        private static void Finalizer(bool __state) => _isReloading = __state;
+    }
+
     [HarmonyPatch(typeof(Equipment), nameof(Equipment.SelectWeaponSet))]
     internal static class Equipment_SelectWeaponSet_Intent
     {
         private static bool Prefix(Equipment __instance, int index, bool enforceRecoveryPenalty)
         {
             if (!Plugin.IsMirroring || InventorySync.IsApplyingHostState) return true;
-            if (enforceRecoveryPenalty) InventoryCommands.CaptureSelectWeapon(__instance, index);
+            if (enforceRecoveryPenalty && !UIInventoryWeaponSetManager_ReloadInventory.IsReloading)
+                InventoryCommands.CaptureSelectWeapon(__instance, index);
             return false;
         }
     }
