@@ -1,27 +1,11 @@
 @echo off
-setlocal
+setlocal DisableDelayedExpansion
 set "POECOOP_SCRIPT=%~f0"
 set "POECOOP_ROOT=%~dp0"
 if not exist "%~dp0bepinex" for %%I in ("%~dp0..") do set "POECOOP_ROOT=%%~fI"
 set "POECOOP_GAME=%~1"
 
 if not defined POECOOP_GAME set "POECOOP_GAME=%GAME_DIR%"
-if not defined POECOOP_GAME if exist "%ProgramFiles(x86)%\Steam\steamapps\common\Pillars of Eternity\PillarsOfEternity.exe" set "POECOOP_GAME=%ProgramFiles(x86)%\Steam\steamapps\common\Pillars of Eternity"
-if not defined POECOOP_GAME if exist "%ProgramFiles%\Steam\steamapps\common\Pillars of Eternity\PillarsOfEternity.exe" set "POECOOP_GAME=%ProgramFiles%\Steam\steamapps\common\Pillars of Eternity"
-if not defined POECOOP_GAME set /p "POECOOP_GAME=Pillars of Eternity game folder: "
-
-if not exist "%POECOOP_GAME%\PillarsOfEternity.exe" (
-    echo Could not find PillarsOfEternity.exe in "%POECOOP_GAME%".
-    echo Drag the Pillars of Eternity game folder onto this file, or run:
-    echo   %~nx0 "C:\path\to\Pillars of Eternity"
-    pause
-    exit /b 1
-)
-if not exist "%POECOOP_GAME%\PillarsOfEternity_Data\Managed\Assembly-CSharp.dll" (
-    echo This does not look like a Pillars of Eternity installation.
-    pause
-    exit /b 1
-)
 
 where powershell.exe >nul 2>nul
 if errorlevel 1 (
@@ -43,7 +27,105 @@ exit /b %POECOOP_EXIT%
 
 # POWERSHELL
 $ErrorActionPreference = 'Stop'
-$game = (Resolve-Path -LiteralPath $env:POECOOP_GAME).Path
+
+function Test-Game([string]$path) {
+    if (-not $path -or -not (Test-Path -LiteralPath $path -PathType Container -ErrorAction SilentlyContinue)) {
+        return $false
+    }
+    return (Test-Path -LiteralPath (Join-Path $path 'PillarsOfEternity.exe') -PathType Leaf) -and
+           (Test-Path -LiteralPath (Join-Path $path 'PillarsOfEternity_Data\Managed\Assembly-CSharp.dll') -PathType Leaf)
+}
+
+function Get-CoopPlugins([string]$path) {
+    $plugins = Join-Path $path 'BepInEx\plugins'
+    if (Test-Path -LiteralPath $plugins -PathType Container) {
+        Get-ChildItem -LiteralPath $plugins -File -Recurse -Force | Where-Object { $_.Name -eq 'PoECoop.dll' }
+    }
+}
+
+function Get-SteamLibraries {
+    $roots = @(
+        (Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
+        (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Valve\Steam' -ErrorAction SilentlyContinue).InstallPath
+        (Get-ItemProperty 'HKLM:\SOFTWARE\Valve\Steam' -ErrorAction SilentlyContinue).InstallPath
+        "$env:ProgramFiles\Steam"
+        "${env:ProgramFiles(x86)}\Steam"
+    )
+    foreach ($steam in ($roots | Sort-Object -Unique)) {
+        if (-not $steam -or -not (Test-Path -LiteralPath $steam -PathType Container -ErrorAction SilentlyContinue)) { continue }
+        $steam
+        foreach ($file in 'steamapps\libraryfolders.vdf', 'config\libraryfolders.vdf') {
+            $vdf = Join-Path $steam $file
+            if (-not (Test-Path -LiteralPath $vdf -PathType Leaf)) { continue }
+            foreach ($line in Get-Content -LiteralPath $vdf -Encoding UTF8) {
+                if ($line -match '^\s*"(?:path|\d+)"\s+"([^"]+)"') {
+                    $library = $Matches[1].Replace('\\', '\')
+                    if ([IO.Path]::IsPathRooted($library)) { $library }
+                }
+            }
+        }
+    }
+}
+
+function Get-GameCandidates {
+    (Get-Location).Path
+    $scriptDir = Split-Path -Parent $env:POECOOP_SCRIPT
+    $scriptDir
+    Split-Path -Parent $scriptDir
+    (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Steam App 291650' -ErrorAction SilentlyContinue).InstallLocation
+    foreach ($library in (Get-SteamLibraries | Sort-Object -Unique)) {
+        if (-not (Test-Path -LiteralPath $library -PathType Container -ErrorAction SilentlyContinue)) { continue }
+        $common = Join-Path $library 'steamapps\common'
+        Join-Path $common 'Pillars of Eternity'
+        $manifest = Join-Path $library 'steamapps\appmanifest_291650.acf'
+        if (Test-Path -LiteralPath $manifest -PathType Leaf) {
+            foreach ($line in Get-Content -LiteralPath $manifest -Encoding UTF8) {
+                if ($line -match '^\s*"installdir"\s+"([^"\\/:]+)"' -and $Matches[1] -notin '.', '..') {
+                    Join-Path $common $Matches[1]
+                    break
+                }
+            }
+        }
+    }
+}
+
+function Find-Game {
+    $games = @(Get-GameCandidates | Where-Object { Test-Game $_ } |
+        ForEach-Object { (Get-Item -LiteralPath $_).FullName } | Sort-Object -Unique)
+    $installed = @($games | Where-Object { Get-CoopPlugins $_ })
+    if ($installed.Count) { $games = $installed }
+    if ($games.Count -eq 1) { return $games[0] }
+    if ($games.Count -gt 1) {
+        Write-Host 'Multiple matching game folders found.'
+        for ($i = 0; $i -lt $games.Count; $i++) { Write-Host "  $($i + 1). $($games[$i])" }
+        $choice = Read-Host 'Select a folder number'
+        if ($choice -notmatch '^\d+$' -or [int]$choice -lt 1 -or [int]$choice -gt $games.Count) {
+            throw 'No valid folder selected. Drag the desired game folder onto install-poecoop.bat.'
+        }
+        return $games[[int]$choice - 1]
+    }
+    return (Read-Host 'Pillars of Eternity game folder').Trim().Trim('"')
+}
+
+$game = $env:POECOOP_GAME
+if (-not $game) { $game = Find-Game }
+if (-not (Test-Game $game)) { throw "Invalid game folder '$game'. Drag the game folder onto install-poecoop.bat." }
+$game = (Get-Item -LiteralPath $game).FullName
+$plugins = @(Get-CoopPlugins $game)
+if ($plugins.Count -gt 1) {
+    throw "Multiple copies of PoECoop.dll found. Keep only one before updating. $($plugins.FullName -join ', ')"
+}
+$pluginPath = 'BepInEx\plugins\PoECoop\PoECoop.dll'
+if ($plugins.Count) {
+    if ($plugins[0].Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "PoECoop.dll is a link. Update its target manually. $($plugins[0].FullName)"
+    }
+    $pluginPath = $plugins[0].FullName.Substring($game.Length).TrimStart('\', '/')
+    Write-Host "Updating existing PoE Co-op in $game"
+} else {
+    Write-Host "Installing PoE Co-op in $game"
+}
+
 $root = (Resolve-Path -LiteralPath $env:POECOOP_ROOT).Path
 $archive = Join-Path $root 'bepinex\BepInEx_win_x64_5.4.23.6.zip'
 if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
@@ -59,6 +141,7 @@ if (-not (Test-Path -LiteralPath $plugin -PathType Leaf)) { throw "Missing plugi
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('PoECoop-' + [Guid]::NewGuid().ToString('N'))
 $extract = Join-Path $temp 'bepinex'
 $script:backupDir = $null
+$script:changed = $false
 
 function Backup-File([string]$relative, [string]$source) {
     if (-not $script:backupDir) {
@@ -87,6 +170,7 @@ function Install-File([string]$relative, [string]$source) {
         Backup-File $relative $destination
     }
     Copy-Item -LiteralPath $source -Destination $destination -Force
+    $script:changed = $true
     Write-Host "Installed $relative"
 }
 
@@ -94,12 +178,12 @@ try {
     New-Item -ItemType Directory -Path $extract -Force | Out-Null
     Expand-Archive -LiteralPath $archive -DestinationPath $extract -Force
     foreach ($file in Get-ChildItem -LiteralPath $extract -Recurse -File) {
-        $relative = $file.FullName.Substring($extract.Length).TrimStart('\')
+        $relative = $file.FullName.Substring($extract.Length).TrimStart('\', '/')
         if ($relative -eq 'changelog.txt') { continue }
         if ($relative -eq 'doorstop_config.ini' -and (Test-Path -LiteralPath (Join-Path $game $relative))) { continue }
         Install-File $relative $file.FullName
     }
-    Install-File 'BepInEx\plugins\PoECoop\PoECoop.dll' $plugin
+    Install-File $pluginPath $plugin
 
     # The updater lives next to the game, so a later release is one double-click away.
     foreach ($updater in @((Join-Path $root 'update-poecoop.bat'), (Join-Path $root 'scripts\update-poecoop.bat'))) {
@@ -118,7 +202,9 @@ try {
             'PreferredTransport = Steam'
         )
         Write-Host 'Installed Steam default configuration'
+        $script:changed = $true
     }
+    if (-not $script:changed) { Write-Host "PoE Co-op is already up to date in $game" }
     if ($script:backupDir) { Write-Host "Replaced files were backed up in: $script:backupDir" }
 } finally {
     if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }

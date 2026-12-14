@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-GAME_NAME="Pillars of Eternity"
-STEAM_APP_ID=291650
+script_dir=$(CDPATH= cd "$(dirname "$0")" && pwd -P)
+. "$script_dir/poecoop-game.sh"
 
 usage() {
     cat <<'EOF'
@@ -22,28 +22,6 @@ EOF
 fail() {
     echo "PoE Co-op launcher: $*" >&2
     exit 1
-}
-
-is_game_dir() {
-    [ -f "$1/PillarsOfEternity_Data/Managed/Assembly-CSharp.dll" ] || return 1
-    [ -f "$1/PillarsOfEternity.exe" ] || [ -f "$1/PillarsOfEternity" ]
-}
-
-find_game_dir() {
-    for candidate in \
-        "${GAME_DIR:-}" \
-        "$HOME/.local/share/Steam/steamapps/common/$GAME_NAME" \
-        "$HOME/.steam/steam/steamapps/common/$GAME_NAME" \
-        "$HOME/.steam/root/steamapps/common/$GAME_NAME" \
-        "$HOME/snap/steam/common/.local/share/Steam/steamapps/common/$GAME_NAME" \
-        "$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common/$GAME_NAME"
-    do
-        if [ -n "$candidate" ] && is_game_dir "$candidate"; then
-            (cd "$candidate" && pwd -P)
-            return 0
-        fi
-    done
-    return 1
 }
 
 platform=auto
@@ -80,10 +58,11 @@ case "$platform" in
 esac
 
 if [ -z "$game_dir" ]; then
-    game_dir=$(find_game_dir) || fail "could not find $GAME_NAME; pass its directory as the first argument"
+    game_dir=${GAME_DIR:-}
+    if [ -z "$game_dir" ]; then game_dir=$(find_game_dir); fi
 fi
 is_game_dir "$game_dir" || fail "not a $GAME_NAME directory: $game_dir"
-game_dir=$(cd "$game_dir" && pwd -P)
+game_dir=$(CDPATH= cd "$game_dir" && pwd -P)
 
 has_windows=0
 has_linux=0
