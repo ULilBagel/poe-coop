@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-GAME_NAME="Pillars of Eternity"
-STEAM_APP_ID=291650
+script_dir=$(CDPATH= cd "$(dirname "$0")" && pwd -P)
+. "$script_dir/poecoop-game.sh"
 
 usage() {
     cat <<'EOF'
@@ -17,35 +17,13 @@ Options:
                           Override automatic game binary detection
   -h, --help              Show this help
 
-Usually no options are needed when Steam is installed in a standard location.
+Searches Steam libraries and prefers the game with PoE Co-op already installed.
 EOF
 }
 
 fail() {
     echo "PoE Co-op installer: $*" >&2
     exit 1
-}
-
-is_game_dir() {
-    [ -f "$1/PillarsOfEternity_Data/Managed/Assembly-CSharp.dll" ] || return 1
-    [ -f "$1/PillarsOfEternity.exe" ] || [ -f "$1/PillarsOfEternity" ]
-}
-
-find_game_dir() {
-    for candidate in \
-        "${GAME_DIR:-}" \
-        "$HOME/.local/share/Steam/steamapps/common/$GAME_NAME" \
-        "$HOME/.steam/steam/steamapps/common/$GAME_NAME" \
-        "$HOME/.steam/root/steamapps/common/$GAME_NAME" \
-        "$HOME/snap/steam/common/.local/share/Steam/steamapps/common/$GAME_NAME" \
-        "$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common/$GAME_NAME"
-    do
-        if [ -n "$candidate" ] && is_game_dir "$candidate"; then
-            (cd "$candidate" && pwd -P)
-            return 0
-        fi
-    done
-    return 1
 }
 
 platform=auto
@@ -87,10 +65,11 @@ case "$platform" in
 esac
 
 if [ -z "$game_dir" ]; then
-    game_dir=$(find_game_dir) || fail "could not find $GAME_NAME; pass its directory as the first argument"
+    game_dir=${GAME_DIR:-}
+    if [ -z "$game_dir" ]; then game_dir=$(find_game_dir); fi
 fi
 is_game_dir "$game_dir" || fail "not a $GAME_NAME directory: $game_dir"
-game_dir=$(cd "$game_dir" && pwd -P)
+game_dir=$(CDPATH= cd "$game_dir" && pwd -P)
 
 has_windows=0
 has_linux=0
@@ -110,7 +89,6 @@ fi
 [ "$platform" != windows ] || [ "$has_windows" -eq 1 ] || fail "PillarsOfEternity.exe was not found"
 [ "$platform" != linux ] || [ "$has_linux" -eq 1 ] || fail "the native PillarsOfEternity binary was not found"
 
-script_dir=$(CDPATH= cd "$(dirname "$0")" && pwd -P)
 if [ -d "$script_dir/bepinex" ]; then
     package_root=$script_dir
 else
@@ -142,7 +120,24 @@ extract_dir="$temp_dir/bepinex"
 mkdir -p "$extract_dir"
 unzip -q "$bepinex_zip" -d "$extract_dir"
 
+plugins=$(plugin_files "$game_dir") || fail "could not inspect plugins in $game_dir"
+plugin_path=BepInEx/plugins/PoECoop/PoECoop.dll
+action=installed
+case "$plugins" in
+    '') echo "Installing PoE Co-op in $game_dir" ;;
+    *'
+'*) fail "multiple copies of PoECoop.dll found; keep only one before updating:
+$plugins" ;;
+    *)
+        [ ! -L "$plugins" ] || fail "PoECoop.dll is a symbolic link; update its target manually: $plugins"
+        plugin_path=${plugins#"$game_dir"/}
+        action=updated
+        echo "Updating existing PoE Co-op in $game_dir"
+        ;;
+esac
+
 backup_dir=
+changed=0
 make_backup_dir() {
     if [ -z "$backup_dir" ]; then
         backup_dir="$game_dir/.poecoop-backups/$(date +%Y%m%d-%H%M%S)-$$"
@@ -171,6 +166,7 @@ install_file() {
         backup_file "$relative" "$destination"
     fi
     cp "$source_file" "$destination"
+    changed=1
     echo "Installed $relative"
 }
 
@@ -191,7 +187,7 @@ if [ "$platform" = linux ]; then
     chmod +x "$game_dir/run_bepinex.sh"
 fi
 
-install_file "BepInEx/plugins/PoECoop/PoECoop.dll" "$plugin_dll"
+install_file "$plugin_path" "$plugin_dll"
 
 # The updater lives next to the game, so a later release is one command away.
 for updater in "$package_root/update-poecoop.sh" "$package_root/scripts/update-poecoop.sh"; do
@@ -211,10 +207,15 @@ if [ ! -e "$default_config" ]; then
 PreferredTransport = Steam
 EOF
     echo "Installed Steam default configuration"
+    changed=1
 fi
 
 echo ""
-echo "PoE Co-op installed for $platform in: $game_dir"
+if [ "$changed" = 0 ]; then
+    echo "PoE Co-op is already up to date in $game_dir"
+else
+    echo "PoE Co-op $action for $platform in: $game_dir"
+fi
 if [ -n "$backup_dir" ]; then
     echo "Replaced files were backed up in: $backup_dir"
 fi
