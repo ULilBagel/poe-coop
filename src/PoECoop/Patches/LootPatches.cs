@@ -9,8 +9,9 @@ namespace PoECoop.Patches
     [HarmonyPatch(typeof(Container), nameof(Container.Open))]
     internal static class Container_Open_SharedLoot
     {
-        private static bool Prefix(Container __instance, GameObject user, ref bool __result)
+        private static bool Prefix(Container __instance, GameObject user, ref bool __result, out bool __state)
         {
+            __state = false;
             if (Plugin.IsGuest)
             {
                 __result = false;
@@ -29,13 +30,14 @@ namespace PoECoop.Patches
                     return false;
                 }
                 LootSync.BeginContainerOpen(__instance, user);
+                __state = true;
             }
             return true;
         }
 
-        private static void Finalizer(Container __instance, GameObject user, bool __result)
+        private static void Finalizer(Container __instance, GameObject user, bool __result, bool __state)
         {
-            if (Plugin.IsHost) LootSync.EndContainerOpen(__instance, user, __result);
+            if (__state) LootSync.EndContainerOpen(__instance, user, __result);
         }
     }
 

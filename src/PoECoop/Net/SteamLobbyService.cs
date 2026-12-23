@@ -65,6 +65,7 @@ namespace PoECoop.Net
         private const double OperationTimeoutSeconds = 45.0;
         private const double OwnerCheckIntervalSeconds = 0.5;
         private const double FriendRefreshIntervalSeconds = 2.0;
+        private const double AvailabilityCheckIntervalSeconds = 1.0;
         private const string FriendsVisibility = "friends";
         private const string PrivateVisibility = "private";
 
@@ -117,6 +118,7 @@ namespace PoECoop.Net
         private double _operationDeadline;
         private double _nextOwnerCheck;
         private double _nextFriendRefresh;
+        private double _nextAvailabilityCheck;
         private bool _friendsDirty = true;
         private bool _disposed;
 
@@ -226,7 +228,7 @@ namespace PoECoop.Net
             _pendingColdLobby = null;
             _launchArgsProcessed = true;
             Terminate("Previous Steam lobby request cancelled", true, false);
-            if (!PrepareSteam())
+            if (!PrepareSteam(true))
             {
                 SetUnavailableStatus();
                 return false;
@@ -277,7 +279,7 @@ namespace PoECoop.Net
             _pendingColdLobby = null;
             _launchArgsProcessed = true;
             Terminate("Previous Steam lobby request cancelled", true, false);
-            if (!PrepareSteam())
+            if (!PrepareSteam(true))
             {
                 SetUnavailableStatus();
                 return false;
@@ -416,10 +418,11 @@ namespace PoECoop.Net
             return name != 0 ? name : a.SteamId.CompareTo(b.SteamId);
         }
 
-        private bool PrepareSteam()
+        private bool PrepareSteam(bool force = false)
         {
-            if (TryEnsureSteam()) return true;
+            if (TryEnsureSteam(force)) return true;
             IsAvailable = false;
+            _nextAvailabilityCheck = 0.0;
             if (_callbacksReady) DisposeCallbacks();
             if (_friends.Count > 0)
             {
@@ -433,11 +436,15 @@ namespace PoECoop.Net
             return false;
         }
 
-        private bool TryEnsureSteam()
+        private bool TryEnsureSteam(bool force)
         {
+            double now = _clock.Elapsed.TotalSeconds;
+            if (!force && IsAvailable && !_callbacksBroken && _callbacksReady && now < _nextAvailabilityCheck)
+                return true;
             if (_callbacksBroken || !ReadSteamManagerInitialized())
             {
                 IsAvailable = false;
+                _nextAvailabilityCheck = 0.0;
                 return false;
             }
 
@@ -448,10 +455,12 @@ namespace PoECoop.Net
                 {
                     _unavailableReason = "Steam has no signed-in user";
                     IsAvailable = false;
+                    _nextAvailabilityCheck = 0.0;
                     return false;
                 }
                 if (!_callbacksReady) CreateCallbacks();
                 IsAvailable = true;
+                _nextAvailabilityCheck = now + AvailabilityCheckIntervalSeconds;
                 return true;
             }
             catch (Exception ex)
@@ -459,6 +468,7 @@ namespace PoECoop.Net
                 _callbacksBroken = true;
                 _unavailableReason = "Steam callbacks could not be registered: " + ex.Message;
                 IsAvailable = false;
+                _nextAvailabilityCheck = 0.0;
                 Log(_unavailableReason + Environment.NewLine + ex);
                 DisposeCallbacks();
                 return false;
@@ -781,10 +791,7 @@ namespace PoECoop.Net
             try
             {
                 if (update.m_bSuccess == 0)
-                {
-                    Terminate("Steam lobby metadata became unavailable", true, true);
-                    return;
-                }
+                    Log("Steam lobby data update reported failure; validating lobby state");
                 if (!ValidateCurrentLobby(out _, out _, out _, out string reason)) Terminate(reason, true, true);
             }
             catch (Exception ex)

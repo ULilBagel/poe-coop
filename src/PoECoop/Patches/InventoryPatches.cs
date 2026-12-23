@@ -155,9 +155,13 @@ namespace PoECoop.Patches
         private static bool Prefix(UIGlobalInventory __instance, BaseInventory inventory, Func<UIInventoryGridItem, bool> valid)
         {
             if (!Plugin.IsMirroring || InventorySync.IsApplyingHostState) return true;
-            foreach (UIInventoryGridItem item in Selected(__instance))
-                if (item != null && item.InvItem != null && (valid == null || valid(item)))
-                    InventoryCommands.CaptureQuantity(item, item.InvItem.stackSize, inventory);
+            List<UIInventoryGridItem> selected = Selected(__instance);
+            if (selected != null)
+            {
+                foreach (UIInventoryGridItem item in selected)
+                    if (item != null && item.InvItem != null && (valid == null || valid(item)))
+                        InventoryCommands.CaptureQuantity(item, item.InvItem.stackSize, inventory);
+            }
             return false;
         }
     }
@@ -200,7 +204,7 @@ namespace PoECoop.Patches
         private static bool Prefix(UIInventoryGridItem focusedGridItem, ref string __result)
         {
             if (!Plugin.IsMirroring || InventorySync.IsApplyingHostState) return true;
-            PartyMemberAI member = UIInventoryManager.Instance.SelectedCharacter != null
+            PartyMemberAI member = UIInventoryManager.Instance != null && UIInventoryManager.Instance.SelectedCharacter != null
                 ? UIInventoryManager.Instance.SelectedCharacter.GetComponent<PartyMemberAI>() : null;
             if (member != null && focusedGridItem != null && focusedGridItem.InvItem != null)
                 InventoryCommands.CaptureQuantity(focusedGridItem, focusedGridItem.InvItem.stackSize, member.QuickbarInventory);
@@ -235,7 +239,9 @@ namespace PoECoop.Patches
         private static bool Prefix(UIInventoryGridItem __instance, ref InventoryItem __result)
         {
             if (!Plugin.IsMirroring || InventorySync.IsApplyingHostState) return true;
-            if (GameInput.GetShiftkey() && !UIGlobalInventory.Instance.DraggingItem && __instance.InvItem != null)
+            if (GameInput.GetShiftkey()
+                && (UIGlobalInventory.Instance == null || !UIGlobalInventory.Instance.DraggingItem)
+                && __instance.InvItem != null)
                 InventoryCommands.CaptureQuantity(__instance, __instance.InvItem.stackSize, GameState.PlayerStashInventory);
             __result = null;
             return false;

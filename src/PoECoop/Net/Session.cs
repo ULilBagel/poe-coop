@@ -60,6 +60,7 @@ namespace PoECoop.Net
         // Host only: connection id -> player, and connections that have not said Hello yet.
         private readonly Dictionary<int, PlayerInfo> _byConnection = new Dictionary<int, PlayerInfo>();
         private readonly Dictionary<int, float> _awaitingHello = new Dictionary<int, float>();
+        private readonly Dictionary<int, float> _closing = new Dictionary<int, float>();
         private readonly HashSet<int> _readyPeers = new HashSet<int>();
         private bool _localWorldReady;
         private int _nextPlayerId = 1;
@@ -303,7 +304,7 @@ namespace PoECoop.Net
             long perfBytes = 0;
             if (transport == _transport) DispatchInbox(transport, now, started, drainAll, ref perfMessages, ref perfBytes);
 
-            if (State == SessionState.Hosting && _awaitingHello.Count > 0) DropSilentConnections(now);
+            if (State == SessionState.Hosting && (_awaitingHello.Count > 0 || _closing.Count > 0)) DropSilentConnections(now);
             if (perfStart != 0L)
             {
                 PerfStats.Gauge("net.frame_messages", perfMessages);
@@ -367,7 +368,11 @@ namespace PoECoop.Net
                     string messageType = e.Data != null && e.Data.Length > 0
                         ? ((MessageType)e.Data[0]).ToString() : e.Type.ToString();
                     _log("Bad message on connection " + e.Connection + " (" + messageType + "): " + ex);
-                    if (State == SessionState.Hosting) transport.Disconnect(e.Connection);
+                    if (State == SessionState.Hosting)
+                    {
+                        transport.Disconnect(e.Connection);
+                        if (e.Connection != HostId) RemoveHostConnection(e.Connection, "bad message");
+                    }
                     else { Reset(); Status("Disconnected: bad data from host"); }
                 }
             }
@@ -446,16 +451,7 @@ namespace PoECoop.Net
                         Status("Could not host via " + _selectedTransportDisplayName + ": " + reason);
                         break;
                     }
-                    _awaitingHello.Remove(e.Connection);
-                    if (_byConnection.TryGetValue(e.Connection, out var gone))
-                    {
-                        _byConnection.Remove(e.Connection);
-                        _readyPeers.Remove(gone.Id);
-                        Players.Remove(gone);
-                        SendToGuests(new MessageWriter(MessageType.PlayerLeft).Int(gone.Id).ToArray());
-                        Status(gone.Name + " left (" + e.Text + ")");
-                        PlayerLeft?.Invoke(gone);
-                    }
+                    RemoveHostConnection(e.Connection, e.Text);
                     break;
 
                 case TransportEventType.Data:
@@ -489,6 +485,21 @@ namespace PoECoop.Net
             }
         }
 
+        private void RemoveHostConnection(int connection, string reason)
+        {
+            _awaitingHello.Remove(connection);
+            _closing.Remove(connection);
+            if (_byConnection.TryGetValue(connection, out var gone))
+            {
+                _byConnection.Remove(connection);
+                _readyPeers.Remove(gone.Id);
+                Players.Remove(gone);
+                SendToGuests(new MessageWriter(MessageType.PlayerLeft).Int(gone.Id).ToArray());
+                Status(gone.Name + " left (" + reason + ")");
+                PlayerLeft?.Invoke(gone);
+            }
+        }
+
         private void HostHandleHello(int connection, MessageReader reader, float now)
         {
             int protocol = reader.Int();
@@ -507,7 +518,7 @@ namespace PoECoop.Net
                 Transmit(connection, new MessageWriter(MessageType.Reject).String(refusal).ToArray());
                 // Not disconnected right away, so the reason has time to go out. The guest
                 // drops the link when it reads it; if it does not, this deadline closes it.
-                _awaitingHello[connection] = now + 2f;
+                _closing[connection] = now + 2f;
                 Status("Refused " + name + ": " + refusal);
                 return;
             }
@@ -530,10 +541,13 @@ namespace PoECoop.Net
             List<int> expired = null;
             foreach (var pair in _awaitingHello)
                 if (now >= pair.Value) (expired ?? (expired = new List<int>())).Add(pair.Key);
+            foreach (var pair in _closing)
+                if (now >= pair.Value) (expired ?? (expired = new List<int>())).Add(pair.Key);
             if (expired == null) return;
             foreach (int connection in expired)
             {
                 _awaitingHello.Remove(connection);
+                _closing.Remove(connection);
                 _transport.Disconnect(connection);
             }
         }
@@ -594,6 +608,7 @@ namespace PoECoop.Net
             {
                 case MessageType.Welcome:
                 {
+                    if (State != SessionState.Connecting) throw new FormatException("unexpected Welcome");
                     LocalId = reader.Int();
                     int count = reader.Int();
                     if (count < 1 || count > 64) throw new FormatException("player count " + count);
@@ -782,6 +797,7 @@ namespace PoECoop.Net
             ClearInbox();
             _byConnection.Clear();
             _awaitingHello.Clear();
+            _closing.Clear();
             _readyPeers.Clear();
             _localWorldReady = false;
             Players.Clear();

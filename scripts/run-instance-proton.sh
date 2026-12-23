@@ -54,7 +54,8 @@ if [ ! -L "$link" ]; then
 fi
 
 # Unity refuses a second copy while boot.config has a single-instance line.
-grep -v '^single-instance' "$game/PillarsOfEternity_Data/boot.config" > "$dev/boot.config"
+mkdir -p "$dev/$role"
+{ grep -v '^single-instance' "$game/PillarsOfEternity_Data/boot.config" || true; } > "$dev/$role/boot.config"
 
 winpath() { printf 'Z:%s' "$1" | tr / '\\'; }
 
@@ -76,11 +77,15 @@ case " $* " in
         ;;
 esac
 
-set -- --doorstop-boot-config-override "$dev/boot.config" \
+set -- --doorstop-boot-config-override "$dev/$role/boot.config" \
     --coop-multi-instance --coop-log "$dev/$role.log" "$@"
 for arg in "$@"; do
     case "$arg" in
-        /*) [ -d "$(dirname "$arg")" ] && arg=$(winpath "$arg") ;;
+        /*)
+            if [ -d "$(dirname "$arg")" ]; then
+                arg=$(winpath "$arg")
+            fi
+            ;;
     esac
     set -- "$@" "$arg"
     shift

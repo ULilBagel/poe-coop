@@ -52,6 +52,8 @@ namespace PoECoop.Sync
         private readonly RequestLedger _requests = new RequestLedger();
         private readonly Dictionary<int, long> _sequences = new Dictionary<int, long>();
         private readonly List<Guid> _guestContainerIds = new List<Guid>();
+        private readonly List<SharedLoot> _hostGroupScratch = new List<SharedLoot>();
+        private readonly List<int> _hostSessionScratch = new List<int>();
 
         private long _generation;
         private long _observedEpoch;
@@ -138,6 +140,14 @@ namespace PoECoop.Sync
             };
             if (worldEpoch <= 0 || requestId <= 0) throw new FormatException("loot command envelope");
 
+            if (worldEpoch != WorldEpoch)
+            {
+                ReadCommandPayload(kind, reader, out _, out _, out _, out _, out _, out _);
+                SendCurrentState(sender.Id);
+                SendResult(sender, command, FlowResultCode.StaleWorld, CurrentSequence(sender.Id));
+                return;
+            }
+
             RequestLookup lookup = _requests.Begin(sender.Id, command, reader);
             if (lookup.Status == RequestLookupStatus.Conflict)
             {
@@ -152,41 +162,8 @@ namespace PoECoop.Sync
                 return;
             }
 
-            int sessionId = 0;
-            int expectedRevision = 0;
-            Guid sourceContainerId = Guid.Empty;
-            Guid itemId = Guid.Empty;
-            Guid destinationId = Guid.Empty;
-            int quantity = 0;
-            switch (kind)
-            {
-                case CommandKind.Close:
-                    sessionId = reader.Int();
-                    expectedRevision = reader.Int();
-                    break;
-                case CommandKind.Take:
-                    sessionId = reader.Int();
-                    expectedRevision = reader.Int();
-                    sourceContainerId = reader.Guid();
-                    itemId = reader.Guid();
-                    quantity = reader.Int();
-                    destinationId = reader.Guid();
-                    break;
-                case CommandKind.TakeAll:
-                    sessionId = reader.Int();
-                    expectedRevision = reader.Int();
-                    destinationId = reader.Guid();
-                    break;
-                case CommandKind.Resync:
-                    break;
-            }
-            reader.Finish();
-
-            if (worldEpoch != WorldEpoch)
-            {
-                Complete(sender, command, FlowResultCode.StaleWorld, true);
-                return;
-            }
+            ReadCommandPayload(kind, reader, out int sessionId, out int expectedRevision,
+                out Guid sourceContainerId, out Guid itemId, out int quantity, out Guid destinationId);
             if (kind == CommandKind.Resync)
             {
                 Complete(sender, command, FlowResultCode.Ok, true);
@@ -229,6 +206,41 @@ namespace PoECoop.Sync
                     TakeAll(sender, command, session, opener, destinationId);
                     break;
             }
+        }
+
+        private static void ReadCommandPayload(CommandKind kind, MessageReader reader,
+            out int sessionId, out int expectedRevision, out Guid sourceContainerId,
+            out Guid itemId, out int quantity, out Guid destinationId)
+        {
+            sessionId = 0;
+            expectedRevision = 0;
+            sourceContainerId = Guid.Empty;
+            itemId = Guid.Empty;
+            destinationId = Guid.Empty;
+            quantity = 0;
+            switch (kind)
+            {
+                case CommandKind.Close:
+                    sessionId = reader.Int();
+                    expectedRevision = reader.Int();
+                    break;
+                case CommandKind.Take:
+                    sessionId = reader.Int();
+                    expectedRevision = reader.Int();
+                    sourceContainerId = reader.Guid();
+                    itemId = reader.Guid();
+                    quantity = reader.Int();
+                    destinationId = reader.Guid();
+                    break;
+                case CommandKind.TakeAll:
+                    sessionId = reader.Int();
+                    expectedRevision = reader.Int();
+                    destinationId = reader.Guid();
+                    break;
+                case CommandKind.Resync:
+                    break;
+            }
+            reader.Finish();
         }
 
         public void HandleFlowResult(long worldEpoch, long requestId, int kindValue, FlowResultCode result, long stateSeq)
@@ -356,10 +368,11 @@ namespace PoECoop.Sync
             if (sourceItem == null || quantity <= 0 || quantity > inventoryItem.stackSize) return 0;
             ContainerUser(source) = opener != null ? opener.gameObject : null;
 
-            Item itemToAdd = sourceItem.MaxStackSize > 1 ? sourceItem.Prefab : sourceItem;
+            bool usePrefab = sourceItem.MaxStackSize > 1 && sourceItem.Prefab != null;
+            Item itemToAdd = usePrefab ? sourceItem.Prefab : sourceItem;
             int remaining = destination.AddItem(itemToAdd, quantity);
             if (remaining > 0 && destination.IsPartyMember && GameState.PlayerInventory != null)
-                remaining = GameState.PlayerInventory.AddItem(sourceItem, remaining, -1);
+                remaining = GameState.PlayerInventory.AddItem(itemToAdd, remaining, -1);
             int moved = quantity - remaining;
             if (moved <= 0) return 0;
 
@@ -371,7 +384,7 @@ namespace PoECoop.Sync
 
             Inventory inventory = source.GetComponent<Inventory>();
             if (inventory != null && inventory.ItemList.Contains(inventoryItem)) inventory.TakeItem(inventoryItem);
-            if (sourceItem.MaxStackSize > 1 && sourceItem != null)
+            if (usePrefab && sourceItem != null)
             {
                 Persistence persistence = sourceItem.GetComponent<Persistence>();
                 if (persistence != null) PersistenceManager.RemoveObject(persistence);
@@ -448,7 +461,6 @@ namespace PoECoop.Sync
                 return true;
             }
             if (!self._session.Players.Exists(player => player.Id == playerId)) return false;
-            self._remoteOpening = true;
             self.CaptureRemoteOpen(container, member, group.Containers.ToList());
             return true;
         }
@@ -703,27 +715,44 @@ namespace PoECoop.Sync
 
         private void UpdateHost()
         {
-            foreach (SharedLoot group in _groups.Values.ToArray())
+            if (_groups.Count == 0) return;
+            _hostGroupScratch.Clear();
+            _hostGroupScratch.AddRange(_groups.Values);
+            try
             {
-                if (group.Root == null)
+                for (int g = 0; g < _hostGroupScratch.Count; g++)
                 {
-                    AbandonGroup(group);
-                    continue;
+                    SharedLoot group = _hostGroupScratch[g];
+                    if (group.Root == null)
+                    {
+                        AbandonGroup(group);
+                        continue;
+                    }
+                    bool changed = group.Containers.RemoveAll(c => c == null) > 0;
+                    if (!group.Containers.Contains(group.Root))
+                    {
+                        AbandonGroup(group);
+                        continue;
+                    }
+                    if (changed) MarkGroupChanged(group);
+                    if (group.SessionIds.Count == 0) continue;
+                    _hostSessionScratch.Clear();
+                    foreach (int id in group.SessionIds) _hostSessionScratch.Add(id);
+                    for (int s = 0; s < _hostSessionScratch.Count; s++)
+                    {
+                        int id = _hostSessionScratch[s];
+                        if (!_sessions.TryGetValue(id, out GuestSession session)) continue;
+                        PartyMemberAI opener = Ownership.Find(session.OpenerId);
+                        if (opener == null || _ownership.OwnerOf(opener) != session.PlayerId
+                            || !_session.Players.Exists(p => p.Id == session.PlayerId)) CloseSession(session, true);
+                    }
+                    _hostSessionScratch.Clear();
                 }
-                bool changed = group.Containers.RemoveAll(c => c == null) > 0;
-                if (!group.Containers.Contains(group.Root))
-                {
-                    AbandonGroup(group);
-                    continue;
-                }
-                if (changed) MarkGroupChanged(group);
-                foreach (int id in group.SessionIds.ToArray())
-                {
-                    if (!_sessions.TryGetValue(id, out GuestSession session)) continue;
-                    PartyMemberAI opener = Ownership.Find(session.OpenerId);
-                    if (opener == null || _ownership.OwnerOf(opener) != session.PlayerId
-                        || !_session.Players.Exists(p => p.Id == session.PlayerId)) CloseSession(session, true);
-                }
+            }
+            finally
+            {
+                _hostGroupScratch.Clear();
+                _hostSessionScratch.Clear();
             }
         }
 

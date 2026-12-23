@@ -1,6 +1,6 @@
 @echo off
 rem Download the latest PoE Co-op release and install it over the current one.
-setlocal
+setlocal DisableDelayedExpansion
 set "POECOOP_SCRIPT=%~f0"
 set "POECOOP_HERE=%~dp0"
 set "POECOOP_GAME=%~1"
@@ -15,7 +15,7 @@ if errorlevel 1 (
 )
 
 rem The PowerShell call and the exit share one line: see the note after it.
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "$lines = Get-Content -LiteralPath $env:POECOOP_SCRIPT; $marker = [Array]::IndexOf($lines, '# POWERSHELL'); $code = $lines[($marker + 1)..($lines.Length - 1)] -join [Environment]::NewLine; & ([ScriptBlock]::Create($code))" && exit /b 0
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "$lines = Get-Content -LiteralPath $env:POECOOP_SCRIPT; $marker = [Array]::IndexOf($lines, '# POWERSHELL'); if ($marker -lt 0) { throw 'PowerShell payload marker not found.' }; $code = $lines[($marker + 1)..($lines.Length - 1)] -join [Environment]::NewLine; & ([ScriptBlock]::Create($code))" && exit /b 0
 rem Only reached on failure. A successful update may have replaced this file, so it exits on the line above.
 echo.
 echo Update failed.
@@ -48,7 +48,9 @@ try {
         Invoke-WebRequest -Uri $sum.browser_download_url -OutFile $sumFile -UseBasicParsing
         $expected = ((Get-Content -LiteralPath $sumFile -TotalCount 1) -split '\s+')[0]
         $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
-        if ($expected -ne $actual) { throw "$($zip.name) does not match its published SHA-256; nothing was installed." }
+        if (-not $expected -or $expected -notmatch '^[0-9A-Fa-f]{64}$' -or $expected -ne $actual) {
+            throw "$($zip.name) does not match its published SHA-256; nothing was installed."
+        }
         Write-Host 'Checksum matches.'
     } else {
         Write-Host 'No published checksum to compare for this release; continuing.'
@@ -61,11 +63,9 @@ try {
 
     # The installer finds the game itself, or asks, when no folder is known here.
     if ($env:POECOOP_GAME) {
-        $game = (Resolve-Path -LiteralPath $env:POECOOP_GAME).Path
-        & cmd.exe /c "`"$installer`" `"$game`""
-    } else {
-        & cmd.exe /c "`"$installer`""
+        $env:GAME_DIR = (Resolve-Path -LiteralPath $env:POECOOP_GAME).Path
     }
+    & $installer
     $code = $LASTEXITCODE
     if ($code -eq 0) {
         Write-Host ''

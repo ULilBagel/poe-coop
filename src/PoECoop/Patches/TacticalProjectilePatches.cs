@@ -10,10 +10,7 @@ namespace PoECoop.Patches
     {
         private static IEnumerable<MethodBase> TargetMethods()
         {
-            yield return AccessTools.Method(typeof(Projectile), "Update");
             yield return AccessTools.Method(typeof(Projectile), nameof(Projectile.OnTurnStart));
-            yield return AccessTools.Method(typeof(Projectile), nameof(Projectile.OnTimeElapsed));
-            yield return AccessTools.Method(typeof(Projectile), nameof(Projectile.FirePulse));
         }
 
         private static bool Prefix() => !TacticalGuestGuard.Active;

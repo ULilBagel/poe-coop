@@ -38,7 +38,8 @@ namespace PoECoop.Sync
         private readonly Session _session;
         private readonly bool _probe;
         private readonly List<VisualEvent> _pending = new List<VisualEvent>();
-        private readonly Dictionary<AttackBase, HostAction> _hostActions = new Dictionary<AttackBase, HostAction>();
+        private readonly Dictionary<AttackBase, HostAction> _hostActions =
+            new Dictionary<AttackBase, HostAction>(ReferenceEqualityComparer<AttackBase>.Instance);
         private readonly Dictionary<Guid, GuestAction> _guestActions = new Dictionary<Guid, GuestAction>();
         private readonly List<VisualEvent> _received = new List<VisualEvent>();
         private readonly List<AttackBase> _pruned = new List<AttackBase>();
@@ -108,6 +109,7 @@ namespace PoECoop.Sync
             s_instance = this;
             session.GameMessage += OnGameMessage;
             session.PlayerJoined += OnPlayerJoined;
+            session.FullStateRequested += OnFullStateRequested;
             GameState.OnLevelLoaded += OnLevelChanged;
             GameState.OnLevelUnload += OnLevelChanged;
         }
@@ -116,6 +118,7 @@ namespace PoECoop.Sync
         {
             _session.GameMessage -= OnGameMessage;
             _session.PlayerJoined -= OnPlayerJoined;
+            _session.FullStateRequested -= OnFullStateRequested;
             GameState.OnLevelLoaded -= OnLevelChanged;
             GameState.OnLevelUnload -= OnLevelChanged;
             if (s_instance == this) s_instance = null;
@@ -132,6 +135,11 @@ namespace PoECoop.Sync
                 _wasGuest = true;
                 return;
             }
+            if (_session.IsHost) _nextFullRefresh = 0f;
+        }
+
+        private void OnFullStateRequested(int playerId, long worldEpoch)
+        {
             if (_session.IsHost) _nextFullRefresh = 0f;
         }
 
@@ -544,6 +552,7 @@ namespace PoECoop.Sync
                 visual.Target = target;
                 visual.TargetPosition = targetPosition;
             }
+            reader.Finish();
 
             if (_guestEpoch >= 0 && epoch < _guestEpoch || epoch == _guestEpoch && sequence <= _guestSequence)
             {

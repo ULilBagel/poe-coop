@@ -74,11 +74,13 @@ namespace PoECoop.Patches
 
     internal static class TacticalMoveProbe
     {
+        private static readonly bool s_probe =
+            Array.IndexOf(Environment.GetCommandLineArgs(), "--coop-probe") >= 0;
+
         internal static bool Enabled(Player player)
         {
-            return player == GameState.s_playerCharacter && Plugin.IsMirroring
-                && TacticalModeManager.IsInTacticalCombat() && GameInput.GetControlUp(MappedControl.MOVE)
-                && Array.IndexOf(Environment.GetCommandLineArgs(), "--coop-probe") >= 0;
+            return s_probe && player == GameState.s_playerCharacter && Plugin.IsMirroring
+                && TacticalModeManager.IsInTacticalCombat() && GameInput.GetControlUp(MappedControl.MOVE);
         }
     }
 }

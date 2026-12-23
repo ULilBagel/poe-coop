@@ -564,6 +564,7 @@ namespace PoECoop.Sync
                 if (!_incomingIds.Add(owner.Id)) throw new FormatException("duplicate ability owner");
                 _incoming.Add(owner);
             }
+            reader.Finish();
 
             if (epoch != _lastEpoch)
             {
@@ -1024,8 +1025,8 @@ namespace PoECoop.Sync
         {
             if (!Same(a.Recovery, b.Recovery) || !Same(a.TotalRecovery, b.TotalRecovery)
                 || !Same(a.GrimoireCooldown, b.GrimoireCooldown) || a.Resources != b.Resources
-                || a.Focus != b.Focus || a.FocusReset != b.FocusReset || a.MaxFocusBonus != b.MaxFocusBonus
-                || a.WoundCount != b.WoundCount || a.WoundBuffer != b.WoundBuffer || a.WoundReset != b.WoundReset
+                || a.Focus != b.Focus || !Same(a.FocusReset, b.FocusReset) || a.MaxFocusBonus != b.MaxFocusBonus
+                || a.WoundCount != b.WoundCount || a.WoundBuffer != b.WoundBuffer || !Same(a.WoundReset, b.WoundReset)
                 || a.Phrases != b.Phrases || a.PhrasesMax != b.PhrasesMax
                 || !Nullable.Equals(a.CurrentChant, b.CurrentChant) || !Nullable.Equals(a.DesiredChant, b.DesiredChant)
                 || a.Abilities.Count != b.Abilities.Count) return false;

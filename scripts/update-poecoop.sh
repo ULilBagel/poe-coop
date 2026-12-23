@@ -66,6 +66,9 @@ temp_dir=$(mktemp -d "${TMPDIR:-/tmp}/poecoop-update.XXXXXX")
 trap 'rm -rf "$temp_dir"' EXIT HUP INT TERM
 
 if [ -n "$tag" ]; then
+    case "$tag" in
+        *[!0-9A-Za-z._+-]*|*..*|-*) fail "invalid release tag: $tag" ;;
+    esac
     api="https://api.github.com/repos/$REPO/releases/tags/$tag"
 else
     api="https://api.github.com/repos/$REPO/releases/latest"
@@ -88,10 +91,24 @@ name=${zip_url##*/}
 
 echo "Downloading $name..."
 fetch "$zip_url" "$temp_dir/$name" || fail "download failed: $zip_url"
-if [ -n "$sum_url" ] && command -v sha256sum >/dev/null 2>&1; then
+if [ -n "$sum_url" ]; then
+    case "$sum_url" in
+        "https://github.com/$REPO/releases/download/"*) ;;
+        *) fail "unexpected checksum download address: $sum_url" ;;
+    esac
     fetch "$sum_url" "$temp_dir/$name.sha256" || fail "download failed: $sum_url"
-    expected=$(sed -n '1s/[[:space:]].*//p' "$temp_dir/$name.sha256")
-    actual=$(sha256sum "$temp_dir/$name" | sed 's/[[:space:]].*//')
+    expected=$(sed -n '1s/[[:space:]].*//p' "$temp_dir/$name.sha256" | tr 'A-F' 'a-f')
+    case "$expected" in
+        *[!0-9a-f]*) expected= ;;
+    esac
+    [ "${#expected}" -eq 64 ] || fail "published SHA-256 for $name is invalid; nothing was installed"
+    if command -v sha256sum >/dev/null 2>&1; then
+        actual=$(sha256sum "$temp_dir/$name" | sed 's/[[:space:]].*//' | tr 'A-F' 'a-f')
+    elif command -v shasum >/dev/null 2>&1; then
+        actual=$(shasum -a 256 "$temp_dir/$name" | sed 's/[[:space:]].*//' | tr 'A-F' 'a-f')
+    else
+        fail "release publishes a SHA-256 checksum, but neither sha256sum nor shasum was found; nothing was installed"
+    fi
     [ "$expected" = "$actual" ] || fail "$name does not match its published SHA-256; nothing was installed"
     echo "Checksum matches."
 else

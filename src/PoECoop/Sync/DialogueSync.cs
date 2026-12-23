@@ -733,6 +733,23 @@ namespace PoECoop.Sync
                 Domain = Domain,
                 Kind = rawKind,
             };
+            if (worldEpoch != _worldEpoch)
+            {
+                int staleConversationId = reader.Int();
+                long staleRevision = reader.Long();
+                int staleCurrentNode = reader.Int();
+                int staleResponseNode = reader.Int();
+                reader.Finish();
+                if (staleConversationId <= 0 || staleRevision <= 0 || !ValidNode(staleCurrentNode)
+                    || staleResponseNode < -1 || staleResponseNode > MaxNodeId)
+                {
+                    SendResult(sender, command, FlowResultCode.Invalid, _sequence);
+                    return;
+                }
+                SendResult(sender, command, FlowResultCode.StaleWorld, _sequence);
+                SendLatestTo(sender.Id);
+                return;
+            }
             RequestLookup lookup = _requests.Begin(sender.Id, command, reader);
             if (lookup.Status == RequestLookupStatus.Duplicate)
             {
@@ -755,12 +772,6 @@ namespace PoECoop.Sync
                 || responseNode < -1 || responseNode > MaxNodeId)
             {
                 Complete(sender, command, FlowResultCode.Invalid);
-                return;
-            }
-            if (worldEpoch != _worldEpoch)
-            {
-                Complete(sender, command, FlowResultCode.StaleWorld);
-                SendLatestTo(sender.Id);
                 return;
             }
             if (!_worldReady || !NativeWorldReady() || !_session.IsPeerReady(sender.Id))

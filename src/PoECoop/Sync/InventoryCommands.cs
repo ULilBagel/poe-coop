@@ -614,6 +614,11 @@ namespace PoECoop.Sync
                 Complete(sender, command, Result.Invalid);
                 return;
             }
+            if (command.Epoch != InventorySync.CurrentWorldEpoch || command.Epoch <= 0)
+            {
+                SendResult(sender, command.Epoch, requestId, kind, Result.Stale);
+                return;
+            }
 
             PlayerRequests requests = RequestsFor(sender.Id);
             if (requests.Receipts.TryGetValue(requestId, out Receipt previous))

@@ -157,6 +157,7 @@ install_file() {
     relative=$1
     source_file=$2
     destination="$game_dir/$relative"
+    [ ! -L "$destination" ] || fail "refusing to replace symbolic link: $destination"
     if [ -f "$destination" ] && cmp -s "$source_file" "$destination"; then
         return 0
     fi

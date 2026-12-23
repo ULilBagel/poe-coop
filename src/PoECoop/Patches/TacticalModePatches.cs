@@ -29,11 +29,8 @@ namespace PoECoop.Patches
                 nameof(TacticalModeManager.UnlockTurn),
                 nameof(TacticalModeManager.UpdateTurnActor),
                 nameof(TacticalModeManager.FinishLongCast),
-                nameof(TacticalModeManager.CreateDelayedTurnPreview),
                 nameof(TacticalModeManager.CleansePreviewList),
-                nameof(TacticalModeManager.CreateNextTurnPreviews),
                 nameof(TacticalModeManager.ResetTurnPreviewInitative),
-                nameof(TacticalModeManager.ResetTurnPreviews),
             };
             foreach (string name in names)
                 yield return AccessTools.Method(typeof(TacticalModeManager), name);
@@ -49,28 +46,6 @@ namespace PoECoop.Patches
         {
             if (!TacticalGuestGuard.Active) return true;
             __result = null;
-            return false;
-        }
-    }
-
-    [HarmonyPatch(typeof(TacticalModeManager), nameof(TacticalModeManager.CreateLongCastPreview))]
-    internal static class TacticalModeManager_CreateLongCastPreview_GuestGuard
-    {
-        private static bool Prefix(ref TacticalCastFinishedEvent __result)
-        {
-            if (!TacticalGuestGuard.Active) return true;
-            __result = null;
-            return false;
-        }
-    }
-
-    [HarmonyPatch(typeof(TacticalModeManager), nameof(TacticalModeManager.RemoveLongCastPreviews))]
-    internal static class TacticalModeManager_RemoveLongCastPreviews_GuestGuard
-    {
-        private static bool Prefix(ref bool __result)
-        {
-            if (!TacticalGuestGuard.Active) return true;
-            __result = false;
             return false;
         }
     }

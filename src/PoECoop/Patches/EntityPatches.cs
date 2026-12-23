@@ -42,13 +42,13 @@ namespace PoECoop.Patches
                 if (EntityRegistry.Probing) EntityRegistry.ProbeBlocked("guest-block-encounter-despawn", __instance.gameObject);
                 return false;
             }
-            __state = __instance.GetSpawnedList();
+            __state = Plugin.IsHost ? __instance.GetSpawnedList() : null;
             return true;
         }
 
         private static void Postfix(List<GameObject> __state)
         {
-            EntityRegistry.CaptureDespawn(__state);
+            if (Plugin.IsHost) EntityRegistry.CaptureDespawn(__state);
         }
     }
 
@@ -79,13 +79,13 @@ namespace PoECoop.Patches
                 if (EntityRegistry.Probing) EntityRegistry.ProbeBlocked("guest-block-summon-creature", __instance.gameObject);
                 return false;
             }
-            __state = Plugin.IsGuest ? null : new List<Health>(EntityRegistry.Summons(__instance));
+            __state = Plugin.IsHost ? new List<Health>(EntityRegistry.Summons(__instance)) : null;
             return true;
         }
 
         private static void Postfix(Summon __instance, CharacterStats character, List<Health> __state)
         {
-            if (!Plugin.IsGuest) EntityRegistry.CaptureSummon(__instance, character, __state);
+            if (Plugin.IsHost) EntityRegistry.CaptureSummon(__instance, character, __state);
         }
     }
 }

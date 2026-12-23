@@ -354,7 +354,8 @@ namespace PoECoop.Sync
         {
             if (!_peers.TryGetValue(sender.Id, out PeerWorld peer)
                 || peer.Epoch != ready.WorldEpoch || peer.Epoch != _worldEpoch
-                || peer.TransferId <= 0 || peer.TransferId != ready.TransferId) return;
+                || peer.TransferId <= 0 || peer.TransferId != ready.TransferId
+                || !peer.Applying || peer.Ready) return;
 
             if (ready.Result != FlowResultCode.Ok)
             {
@@ -432,13 +433,13 @@ namespace PoECoop.Sync
             _barrier = value;
             if (value)
             {
-                _restoreInputBlock = GameInput.BlockAllKeys;
+                _restoreInputBlock = GameInput.BlockAllKeys && !PoECoop.UI.Overlay.IsBlockingKeys;
                 GameInput.BeginBlockAllKeys();
                 Time.timeScale = 0f;
             }
             else
             {
-                if (!_restoreInputBlock) GameInput.EndBlockAllKeys();
+                if (!_restoreInputBlock && !PoECoop.UI.Overlay.IsBlockingKeys) GameInput.EndBlockAllKeys();
                 _restoreInputBlock = false;
                 if (TimeController.Instance != null) TimeController.Instance.UpdateTimeScale();
             }

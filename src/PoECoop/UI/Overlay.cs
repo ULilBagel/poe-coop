@@ -92,11 +92,18 @@ namespace PoECoop.UI
         private string _collapsedText;
         private KeyCode _collapsedKey;
         private int _collapsedKind = int.MinValue;
+        private CSteamID _lastLobby;
+        private int _seenFriendsVersion = -1;
+        private float _nextMemberRefresh;
+        private bool _wasVisible;
 
         public bool Visible { get; set; }
 
         /// <summary>True while the mouse is over the window, so clicks should not reach the game world.</summary>
         public static bool MouseOver { get; private set; }
+
+        /// <summary>True while the overlay's text fields hold a GameInput key block.</summary>
+        internal static bool IsBlockingKeys { get; private set; }
 
         public Overlay(Session session, Settings settings, Ownership ownership)
             : this(session, settings, ownership, null)
@@ -174,31 +181,41 @@ namespace PoECoop.UI
                 // OnGUI also runs for the layout pass and for every input event.
                 if (e.type != EventType.Repaint) return;
                 if (_session.State == SessionState.Offline && !_hasPendingInvite) return;
+                Matrix4x4 previousMatrix = GUI.matrix;
                 GUI.matrix = Matrix4x4.Scale(new Vector3(_scale, _scale, 1f));
-                DrawCollapsed();
+                try { DrawCollapsed(); }
+                finally { GUI.matrix = previousMatrix; }
                 return;
             }
+
+            Matrix4x4 savedMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(_scale, _scale, 1f));
-
-            // Enter in the chat box sends. Checked before the text field sees the key.
-            if (e.type == EventType.KeyDown && (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter)
-                && GUI.GetNameOfFocusedControl() == "coop.chat")
+            try
             {
-                SendChat();
-                e.Use();
-            }
+                // Enter in the chat box sends. Checked before the text field sees the key.
+                if (e.type == EventType.KeyDown && (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter)
+                    && GUI.GetNameOfFocusedControl() == "coop.chat")
+                {
+                    SendChat();
+                    e.Use();
+                }
 
-            _window.height = 0; // let the layout pick the height
-            KeyCode toggle = _settings.ToggleKey.Value;
-            if (_windowTitle == null || toggle != _windowTitleKey)
+                _window.height = 0; // let the layout pick the height
+                KeyCode toggle = _settings.ToggleKey.Value;
+                if (_windowTitle == null || toggle != _windowTitleKey)
+                {
+                    _windowTitleKey = toggle;
+                    _windowTitle = "Co-op  (" + toggle + " hides)";
+                }
+                _window = GUILayout.Window(WindowId, _window, DrawWindow, _windowTitle);
+
+                if (e.type == EventType.Repaint)
+                    SetKeyBlock(System.Array.IndexOf(TextFields, GUI.GetNameOfFocusedControl()) >= 0);
+            }
+            finally
             {
-                _windowTitleKey = toggle;
-                _windowTitle = "Co-op  (" + toggle + " hides)";
+                GUI.matrix = savedMatrix;
             }
-            _window = GUILayout.Window(WindowId, _window, DrawWindow, _windowTitle);
-
-            if (e.type == EventType.Repaint)
-                SetKeyBlock(System.Array.IndexOf(TextFields, GUI.GetNameOfFocusedControl()) >= 0);
         }
 
         public void Close()
@@ -735,13 +752,17 @@ namespace PoECoop.UI
             // The friend and member rows are only drawn in the window. While it is hidden
             // they keep their last contents instead of being rebuilt from Steam every frame.
             bool rows = Visible;
-            if (rows || _steam == null)
+            bool becameVisible = rows && !_wasVisible;
+            _wasVisible = rows;
+            if (_steam == null)
             {
                 _friends.Clear();
                 _members.Clear();
-            }
-            if (_steam == null)
-            {
+                _friendInviteStatus.Clear();
+                _nativeInviteStatus = "";
+                _lastLobby = CSteamID.Nil;
+                _seenFriendsVersion = -1;
+                _nextMemberRefresh = 0f;
                 _steamAvailable = false;
                 _inSteamLobby = false;
                 _steamBusy = false;
@@ -758,24 +779,41 @@ namespace PoECoop.UI
                     && _session.State == SessionState.Offline && !_inSteamLobby) _steamMode = true;
 
                 _steamStatus = _steam.StatusText ?? "";
-                _inSteamLobby = _steam.CurrentLobby != CSteamID.Nil;
-                _steamBusy = _steam.IsBusy;
-                if (_hasPendingInvite && _steam.CurrentLobby == _pendingInviteLobby) ClearPendingInvite();
-                _steamVisibility = _steam.Visibility ?? SteamLobbyVisibility.FriendsOnly;
-                if (rows)
+                CSteamID currentLobby = _steam.CurrentLobby;
+                bool lobbyChanged = currentLobby != _lastLobby;
+                if (lobbyChanged)
                 {
+                    _lastLobby = currentLobby;
+                    _friendInviteStatus.Clear();
+                    _nativeInviteStatus = "";
+                    _nextMemberRefresh = 0f;
+                }
+                _inSteamLobby = currentLobby != CSteamID.Nil;
+                _steamBusy = _steam.IsBusy;
+                if (_hasPendingInvite && currentLobby == _pendingInviteLobby) ClearPendingInvite();
+                _steamVisibility = _steam.Visibility ?? SteamLobbyVisibility.FriendsOnly;
+                if (rows && (_seenFriendsVersion != _steam.FriendsVersion || becameVisible))
+                {
+                    _seenFriendsVersion = _steam.FriendsVersion;
+                    _friends.Clear();
                     var friends = _steam.OnlineFriends;
                     for (int i = 0; i < friends.Count; i++)
                         _friends.Add(new FriendRow { Id = friends[i].SteamId, Name = friends[i].PersonaName });
                 }
 
-                if (rows && _inSteamLobby && _steamAvailable)
+                if (!_inSteamLobby || !_steamAvailable)
                 {
+                    if (_members.Count > 0) _members.Clear();
+                }
+                else if (rows && (becameVisible || lobbyChanged || Time.unscaledTime >= _nextMemberRefresh))
+                {
+                    _nextMemberRefresh = Time.unscaledTime + 0.5f;
+                    _members.Clear();
                     CSteamID local = SteamUser.GetSteamID();
-                    int count = SteamMatchmaking.GetNumLobbyMembers(_steam.CurrentLobby);
+                    int count = SteamMatchmaking.GetNumLobbyMembers(currentLobby);
                     for (int i = 0; i < count; i++)
                     {
-                        CSteamID id = SteamMatchmaking.GetLobbyMemberByIndex(_steam.CurrentLobby, i);
+                        CSteamID id = SteamMatchmaking.GetLobbyMemberByIndex(currentLobby, i);
                         string name = Protocol.Clean(SteamFriends.GetFriendPersonaName(id), 128);
                         if (name.Length == 0) name = id.ToString();
                         _members.Add(new MemberRow
@@ -798,6 +836,8 @@ namespace PoECoop.UI
             {
                 _friends.Clear();
                 _members.Clear();
+                _seenFriendsVersion = -1;
+                _nextMemberRefresh = 0f;
                 _steamAvailable = false;
                 _inSteamLobby = false;
                 _steamBusy = false;
@@ -824,8 +864,9 @@ namespace PoECoop.UI
         {
             if (block == _blockingKeys) return;
             _blockingKeys = block;
+            IsBlockingKeys = block;
             if (block) GameInput.BeginBlockAllKeys();
-            else GameInput.EndBlockAllKeys();
+            else if (!FlowCoordinator.ApplyingWorldBarrier) GameInput.EndBlockAllKeys();
         }
     }
 }

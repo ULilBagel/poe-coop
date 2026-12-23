@@ -47,6 +47,8 @@ namespace PoECoop
         private Ownership _ownership;
         private Orders _orders;
         private TacticalOrders _tacticalOrders;
+        private bool _startingSteamSession;
+        private bool _steamSessionActive;
 
         /// <summary>True while this copy of the game is joined to someone else's session.</summary>
         internal static bool IsGuest => s_session != null && s_session.IsGuest;
@@ -78,7 +80,8 @@ namespace PoECoop
             };
             _session = new Session(Version, gameVersion, () => new TcpTransport(), log);
             _steam = new SteamLobbyService(Version, gameVersion, HostSteamSession, JoinSteamSession, log);
-            _steam.SessionStopRequested += _session.Leave;
+            _steam.SessionStopRequested += OnSteamSessionStopRequested;
+            _session.SessionReset += OnSessionReset;
             s_session = _session;
             // Received work is spread over frames only in a loaded level with no world barrier up.
             _session.CanDeferReceive = () => GameState.IsInGameSession && !GameState.IsInMainMenu
@@ -184,21 +187,20 @@ namespace PoECoop
 
         private void OnGUI() => _overlay.OnGUI();
 
-        private void OnDisable()
-        {
-            if (Log != null) Log.LogInfo("TEST plugin OnDisable");
-        }
-
         private void OnDestroy()
         {
-            if (Log != null) Log.LogInfo("TEST plugin OnDestroy");
             _overlay?.Close();
+            if (_session != null) _session.SessionReset -= OnSessionReset;
             if (_steam != null)
             {
-                _steam.SessionStopRequested -= _session.Leave;
+                _steam.SessionStopRequested -= OnSteamSessionStopRequested;
                 _steam.Dispose();
             }
+            _steamSessionActive = false;
+            _startingSteamSession = false;
             _tacticalOrders?.Dispose();
+            _orders?.Dispose();
+            _abilityStates?.Dispose();
             _factions?.Dispose();
             _groundLoot?.Dispose();
             _loot?.Dispose();
@@ -222,6 +224,8 @@ namespace PoECoop
             _flow?.Dispose();
             _ownership?.Dispose();
             _session?.Dispose();
+            if (s_session == _session) s_session = null;
+            DevTools.Stop();
             PerfStats.Stop();
         }
 
@@ -231,20 +235,56 @@ namespace PoECoop
             catch (Exception ex) { return "unknown (" + ex.GetType().Name + ")"; }
         }
 
+        private void OnSteamSessionStopRequested()
+        {
+            _steamSessionActive = false;
+            if (_session.State != SessionState.Offline) _session.Leave();
+        }
+
+        private void OnSessionReset()
+        {
+            if (_startingSteamSession || !_steamSessionActive) return;
+            _steamSessionActive = false;
+            if (_steam != null && (_steam.IsReady || _steam.CurrentLobby != Steamworks.CSteamID.Nil))
+                _steam.Cancel();
+        }
+
         private void HostSteamSession()
         {
-            if (_session.State != SessionState.Offline) _session.Leave();
-            _session.SetTransportFactory("Steam", () => new SteamTransport(
-                _steam.CurrentLobby, _steam.LobbyOwner, true));
-            _session.Host(0, _settings.Name.Value);
+            _startingSteamSession = true;
+            try
+            {
+                if (_session.State != SessionState.Offline) _session.Leave();
+                _session.SetTransportFactory("Steam", () => new SteamTransport(
+                    _steam.CurrentLobby, _steam.LobbyOwner, true));
+                _session.Host(0, _settings.Name.Value);
+                if (_session.State == SessionState.Offline)
+                    throw new InvalidOperationException("Steam host session could not start");
+                _steamSessionActive = true;
+            }
+            finally
+            {
+                _startingSteamSession = false;
+            }
         }
 
         private void JoinSteamSession(Steamworks.CSteamID owner)
         {
-            if (_session.State != SessionState.Offline) _session.Leave();
-            _session.SetTransportFactory("Steam", () => new SteamTransport(
-                _steam.CurrentLobby, owner, false));
-            _session.Join(_steam.CurrentLobby.ToString(), 0, _settings.Name.Value);
+            _startingSteamSession = true;
+            try
+            {
+                if (_session.State != SessionState.Offline) _session.Leave();
+                _session.SetTransportFactory("Steam", () => new SteamTransport(
+                    _steam.CurrentLobby, owner, false));
+                _session.Join(_steam.CurrentLobby.ToString(), 0, _settings.Name.Value);
+                if (_session.State == SessionState.Offline)
+                    throw new InvalidOperationException("Steam guest session could not start");
+                _steamSessionActive = true;
+            }
+            finally
+            {
+                _startingSteamSession = false;
+            }
         }
 
         /// <summary>

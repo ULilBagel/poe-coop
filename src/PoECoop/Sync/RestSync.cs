@@ -718,9 +718,14 @@ namespace PoECoop.Sync
         {
             SyncContext();
             if (!_session.IsHost || playerId < 0) return;
-            if (command.Kind != CommandKind.Resync && command.WorldEpoch != _worldEpoch)
+            if (command.WorldEpoch != _worldEpoch)
             {
-                Complete(playerId, command, (int)Result.WrongEpoch);
+                if (command.Kind == CommandKind.Resync)
+                {
+                    Publish(playerId);
+                    Complete(playerId, command, (int)Result.Accepted, cacheResult: false);
+                }
+                else Complete(playerId, command, (int)Result.WrongEpoch, cacheResult: false);
                 return;
             }
             RequestCache cache = GetRequestCache(playerId);

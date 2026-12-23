@@ -140,13 +140,13 @@ namespace PoECoop.Patches
         private static void Prefix()
         {
             if (!Plugin.IsGuest || GameInput.UsingGamepad || GameState.IsLoading
-                || UIConsole.Instance != null && UIConsole.Instance.Focused
-                || GameInput_HandlePause_FlowCommand.RadialMenuShowing()) return;
+                || UIConsole.Instance != null && UIConsole.Instance.Focused) return;
             bool inventoryOpen = UIInventoryManager.Instance != null && UIInventoryManager.Instance.WindowActive();
             if (UIWindowManager.Instance != null && UIWindowManager.Instance.IsAnyWindowOpen() && !inventoryOpen) return;
             if (TacticalModeManager.IsTacticalModeEnabled && (inventoryOpen
-                || TacticalModeManager.Instance.WhoseTurn != null
+                || TacticalModeManager.Instance != null && TacticalModeManager.Instance.WhoseTurn != null
                 && TacticalModeManager.Instance.WhoseTurn.IsControllablePartyMember())) return;
+            if (GameInput_HandlePause_FlowCommand.RadialMenuShowing()) return;
             if (PauseKeyDown())
             {
                 TimeSync.RequestPause(!TimeSync.SharedPaused);
@@ -172,10 +172,12 @@ namespace PoECoop.Patches
         {
             if (!Plugin.IsGuest && !Plugin.IsHost) return true;
             if (!GameState.IsLoading && (UIConsole.Instance == null || !UIConsole.Instance.Focused)
-                && !RadialMenuShowing()
                 && (UIWindowManager.Instance == null || !UIWindowManager.Instance.IsAnyWindowOpen())
-                && (!TacticalModeManager.IsTacticalModeEnabled || TacticalModeManager.Instance.WhoseTurn == null
-                    || !TacticalModeManager.Instance.WhoseTurn.IsControllablePartyMember()))
+                && (!TacticalModeManager.IsTacticalModeEnabled
+                    || TacticalModeManager.Instance == null
+                    || TacticalModeManager.Instance.WhoseTurn == null
+                    || !TacticalModeManager.Instance.WhoseTurn.IsControllablePartyMember())
+                && !RadialMenuShowing())
             {
                 if (Plugin.IsHost) TimeSync.HostPauseControl(!TimeSync.SharedPaused);
                 else TimeSync.RequestPause(!TimeSync.SharedPaused);

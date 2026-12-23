@@ -556,7 +556,17 @@ namespace PoECoop.Sync
             if (sender == null || sender.IsHost || !_session.Players.Exists(p => p.Id == sender.Id)
                 || !_session.IsPeerReady(sender.Id)) return;
             PauseKind pauseKind = (PauseKind)kind;
-            if (requestId > 0 && _requestCache.TryGetValue(sender.Id, out RequestCache cache)
+            if (requestId <= 0)
+            {
+                SendResult(sender.Id, worldEpoch, requestId, pauseKind, FlowResultCode.Invalid, _sequence);
+                return;
+            }
+            if (worldEpoch != _worldEpoch || worldEpoch <= 0)
+            {
+                SendResult(sender.Id, worldEpoch, requestId, pauseKind, FlowResultCode.StaleWorld, _sequence);
+                return;
+            }
+            if (_requestCache.TryGetValue(sender.Id, out RequestCache cache)
                 && cache.Results.TryGetValue(requestId, out CachedResult cached))
             {
                 if (cached.Kind == pauseKind)
@@ -574,7 +584,7 @@ namespace PoECoop.Sync
             if (result == FlowResultCode.Ok && _worldReady && CanCapture())
                 stateSequence = SendSnapshot(0);
             SendResult(sender.Id, worldEpoch, requestId, pauseKind, result, stateSequence);
-            if (requestId > 0) CacheResult(sender.Id, requestId, pauseKind, result, stateSequence);
+            CacheResult(sender.Id, requestId, pauseKind, result, stateSequence);
         }
 
         private FlowResultCode ValidateCommand(long worldEpoch, long requestId, PauseKind kind)

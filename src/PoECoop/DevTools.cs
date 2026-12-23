@@ -461,7 +461,11 @@ namespace PoECoop
             s_plugin = runner as Plugin;
             string[] args = Environment.GetCommandLineArgs();
             int interval = Array.IndexOf(args, "--coop-walk-interval");
-            if (interval >= 0 && interval + 1 < args.Length) float.TryParse(args[interval + 1], out s_walkInterval);
+            if (interval >= 0 && interval + 1 < args.Length
+                && float.TryParse(args[interval + 1], System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out float parsedInterval)
+                && parsedInterval > 0f)
+                s_walkInterval = parsedInterval;
             if (Array.IndexOf(args, "--coop-walk") >= 0) runner.StartCoroutine(Walk(session));
             int give = Array.IndexOf(args, "--coop-give-slot");
             if (give >= 0 && give + 1 < args.Length && int.TryParse(args[give + 1], out int slot))
@@ -482,6 +486,14 @@ namespace PoECoop
                 else session.Note("TEST --coop-steam-lobby requires a nonzero unsigned 64-bit lobby ID");
             }
             if (Array.IndexOf(args, "--coop-tactical-smoke") >= 0) runner.StartCoroutine(TacticalSmokeFixture());
+        }
+
+        public static void Stop()
+        {
+            s_ownership = null;
+            s_orders = null;
+            s_plugin = null;
+            s_probeEnabled = false;
         }
 
         private static IEnumerator JoinSteamLobby(Session session, ulong lobbyId)
@@ -746,6 +758,7 @@ namespace PoECoop
             {
                 yield return new WaitForSecondsRealtime(1f);
                 if (!InLevel || !session.IsHost || session.Players.Count < 2) continue;
+                if (slot < 0 || slot >= PartyMemberAI.PartyMembers.Length) yield break;
                 PartyMemberAI member = PartyMemberAI.PartyMembers[slot];
                 if (member == null) continue;
                 if (TimeController.Instance != null) TimeController.Instance.Paused = false;

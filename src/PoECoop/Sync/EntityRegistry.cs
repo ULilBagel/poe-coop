@@ -49,18 +49,22 @@ namespace PoECoop.Sync
             HarmonyLib.AccessTools.FieldRefAccess<Summon, List<Health>>("m_summons");
         private static readonly HarmonyLib.AccessTools.FieldRef<Summon, GameObject> Summoner =
             HarmonyLib.AccessTools.FieldRefAccess<Summon, GameObject>("m_summoner");
+        private static readonly System.Reflection.MethodInfo SummonCreatureMethod =
+            HarmonyLib.AccessTools.Method(typeof(Summon), "SummonCreature");
 
         private static EntityRegistry s_instance;
         private static int s_applyDepth;
 
         private readonly Session _session;
         private readonly Dictionary<Guid, Entity> _byId = new Dictionary<Guid, Entity>();
-        private readonly Dictionary<GameObject, Guid> _byObject = new Dictionary<GameObject, Guid>();
+        private readonly Dictionary<GameObject, Guid> _byObject =
+            new Dictionary<GameObject, Guid>(ReferenceEqualityComparer<GameObject>.Instance);
         private readonly HashSet<Guid> _dirty = new HashSet<Guid>();
         private readonly HashSet<Guid> _removed = new HashSet<Guid>();
         private readonly HashSet<Guid> _pending = new HashSet<Guid>();
         private readonly HashSet<Guid> _unresolvedLogged = new HashSet<Guid>();
-        private readonly HashSet<GameObject> _projectiles = new HashSet<GameObject>();
+        private readonly HashSet<GameObject> _projectiles =
+            new HashSet<GameObject>(ReferenceEqualityComparer<GameObject>.Instance);
         private int _epoch = 1;
         private int _revision;
         private float _nextFullRefresh;
@@ -89,7 +93,8 @@ namespace PoECoop.Sync
         private Transform[] _sceneTransforms;
         private Vector3[] _sceneTransformPositions;
 
-        private static readonly Dictionary<GameObject, Guid> NoObjects = new Dictionary<GameObject, Guid>();
+        private static readonly Dictionary<GameObject, Guid> NoObjects =
+            new Dictionary<GameObject, Guid>(ReferenceEqualityComparer<GameObject>.Instance);
         private static readonly Dictionary<string, string> PrefabKeys = new Dictionary<string, string>(StringComparer.Ordinal);
 
         private StreamWriter _probe;
@@ -220,6 +225,7 @@ namespace PoECoop.Sync
             _dirty.Clear();
             _removed.Clear();
             _pending.Clear();
+            _unresolvedLogged.Clear();
             ReleaseScans();
             _probe?.Dispose();
         }
@@ -476,6 +482,7 @@ namespace PoECoop.Sync
             _dirty.Clear();
             _removed.Clear();
             _pending.Clear();
+            _unresolvedLogged.Clear();
             ReleaseScans();
         }
 
@@ -882,7 +889,11 @@ namespace PoECoop.Sync
             {
                 int count = reader.Int();
                 CheckCount(count);
-                for (int i = 0; i < count; i++) RemoveRemote(reader.Guid(), true);
+                _scratchIds.Clear();
+                for (int i = 0; i < count; i++) _scratchIds.Add(reader.Guid());
+                reader.Finish();
+                for (int i = 0; i < _scratchIds.Count; i++) RemoveRemote(_scratchIds[i], true);
+                _scratchIds.Clear();
                 return;
             }
 
@@ -914,6 +925,7 @@ namespace PoECoop.Sync
                 if (entity.Object == null && Time.unscaledTime < entity.NextAttempt) PerfStats.Count("entity.skipped");
                 else ApplyDefinition(definition);
             }
+            reader.Finish();
             if (fullFlag != 0)
             {
                 // The manifest just repaired everything the local pass would.
@@ -1226,10 +1238,9 @@ namespace PoECoop.Sync
 
             Summoner(selected) = owner;
             List<Health> before = new List<Health>(SummonedHealth(selected));
-            var method = HarmonyLib.AccessTools.Method(typeof(Summon), "SummonCreature");
             try
             {
-                method.Invoke(selected, new object[] { prefab, d.Position, owner.GetComponent<Faction>() });
+                SummonCreatureMethod.Invoke(selected, new object[] { prefab, d.Position, owner.GetComponent<Faction>() });
             }
             catch
             {

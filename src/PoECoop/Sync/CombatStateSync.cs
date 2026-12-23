@@ -43,6 +43,7 @@ namespace PoECoop.Sync
             _session = session;
             session.GameMessage += OnGameMessage;
             session.PlayerJoined += OnPlayerJoined;
+            session.FullStateRequested += OnFullStateRequested;
             GameState.OnLevelLoaded += OnLevelLoaded;
             GameState.OnLevelUnload += OnLevelLoaded;
         }
@@ -51,11 +52,19 @@ namespace PoECoop.Sync
         {
             _session.GameMessage -= OnGameMessage;
             _session.PlayerJoined -= OnPlayerJoined;
+            _session.FullStateRequested -= OnFullStateRequested;
             GameState.OnLevelLoaded -= OnLevelLoaded;
             GameState.OnLevelUnload -= OnLevelLoaded;
         }
 
         private void OnPlayerJoined(PlayerInfo player)
+        {
+            if (!_session.IsHost) return;
+            _nextSend = 0f;
+            _nextFullRefresh = 0f;
+        }
+
+        private void OnFullStateRequested(int playerId, long worldEpoch)
         {
             if (!_session.IsHost) return;
             _nextSend = 0f;
@@ -138,6 +147,7 @@ namespace PoECoop.Sync
             int flags = reader.Int();
             float combatDuration = ReadBounded(reader.Float(), MaxCombatDuration, "combat duration");
             float gameOverDelay = ReadBounded(reader.Float(), MaxGameOverDelay, "game-over delay");
+            reader.Finish();
             if ((flags & ~15) != 0) throw new FormatException("combat state flags " + flags);
             if (epoch == _epoch && revision <= _revision)
             {

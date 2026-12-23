@@ -41,8 +41,11 @@ while [ "$#" -gt 0 ]; do
             shift
             break
             ;;
+        -*)
+            break
+            ;;
         *)
-            if [ -z "$game_dir" ] && [ -d "$1" ]; then
+            if [ -z "$game_dir" ]; then
                 game_dir=$1
                 shift
             else

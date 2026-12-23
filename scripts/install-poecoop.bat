@@ -14,7 +14,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "$lines = Get-Content -LiteralPath $env:POECOOP_SCRIPT; $marker = [Array]::IndexOf($lines, '# POWERSHELL'); $code = $lines[($marker + 1)..($lines.Length - 1)] -join [Environment]::NewLine; & ([ScriptBlock]::Create($code))"
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "$lines = Get-Content -LiteralPath $env:POECOOP_SCRIPT; $marker = [Array]::IndexOf($lines, '# POWERSHELL'); if ($marker -lt 0) { throw 'PowerShell payload marker not found.' }; $code = $lines[($marker + 1)..($lines.Length - 1)] -join [Environment]::NewLine; & ([ScriptBlock]::Create($code))"
 set "POECOOP_EXIT=%ERRORLEVEL%"
 echo.
 if "%POECOOP_EXIT%"=="0" (
@@ -156,6 +156,12 @@ function Backup-File([string]$relative, [string]$source) {
 
 function Install-File([string]$relative, [string]$source) {
     $destination = Join-Path $game $relative
+    if (Test-Path -LiteralPath $destination) {
+        $existing = Get-Item -LiteralPath $destination -Force
+        if ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Refusing to replace a symbolic link: $destination"
+        }
+    }
     if ((Test-Path -LiteralPath $destination -PathType Leaf) -and
         ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -eq
          (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash)) {

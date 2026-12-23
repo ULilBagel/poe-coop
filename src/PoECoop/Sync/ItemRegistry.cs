@@ -45,13 +45,23 @@ namespace PoECoop.Sync
 
         private static ItemRegistry s_instance;
         // Asset names never change, and reading UnityEngine.Object.name allocates a string every time.
-        private static readonly Dictionary<UnityEngine.Object, string> s_keys = new Dictionary<UnityEngine.Object, string>();
+        private static readonly Dictionary<UnityEngine.Object, string> s_keys =
+            new Dictionary<UnityEngine.Object, string>(ReferenceEqualityComparer<UnityEngine.Object>.Instance);
+        private static readonly Dictionary<Item, CachedComponents> s_components =
+            new Dictionary<Item, CachedComponents>(ReferenceEqualityComparer<Item>.Instance);
         private static readonly Dictionary<Guid, Item> s_savedIndex = new Dictionary<Guid, Item>();
         private static int s_savedIndexFrame = -1;
 
+        private struct CachedComponents
+        {
+            internal Grimoire Grimoire;
+            internal EquipmentSoulbind Soulbind;
+        }
+
         private readonly Session _session;
         private readonly Dictionary<Guid, Item> _byId = new Dictionary<Guid, Item>();
-        private readonly Dictionary<Item, Guid> _byItem = new Dictionary<Item, Guid>();
+        private readonly Dictionary<Item, Guid> _byItem =
+            new Dictionary<Item, Guid>(ReferenceEqualityComparer<Item>.Instance);
         private readonly HashSet<Guid> _remoteCreated = new HashSet<Guid>();
         private long _generation;
         private float _nextPrune;
@@ -123,7 +133,8 @@ namespace PoECoop.Sync
             {
                 if (!_byItem.TryGetValue(item, out Guid id)) continue;
                 _byItem.Remove(item);
-                if (_byId.TryGetValue(id, out Item mapped) && mapped == item) _byId.Remove(id);
+                s_components.Remove(item);
+                if (_byId.TryGetValue(id, out Item mapped) && ReferenceEquals(mapped, item)) _byId.Remove(id);
                 _remoteCreated.Remove(id);
             }
         }
@@ -170,6 +181,19 @@ namespace PoECoop.Sync
             if (s_keys.Count >= MaxCachedKeys) s_keys.Clear();
             s_keys[asset] = key;
             return key;
+        }
+
+        private static CachedComponents ComponentsOf(Item item)
+        {
+            if (s_components.TryGetValue(item, out CachedComponents cached)) return cached;
+            cached = new CachedComponents
+            {
+                Grimoire = item.GetComponent<Grimoire>(),
+                Soulbind = item is Equippable ? item.GetComponent<EquipmentSoulbind>() : null,
+            };
+            if (s_components.Count >= MaxItems * 2) s_components.Clear();
+            s_components[item] = cached;
+            return cached;
         }
 
         private static string PrefabKeyOf(Item item)
@@ -249,7 +273,8 @@ namespace PoECoop.Sync
                 h = Mix(h, (ulong)mods);
             }
 
-            Grimoire grimoire = item.GetComponent<Grimoire>();
+            CachedComponents components = ComponentsOf(item);
+            Grimoire grimoire = components.Grimoire;
             if (grimoire != null)
             {
                 h = Mix(Mix(h, 4UL), grimoire.PrimaryOwnerName);
@@ -268,7 +293,7 @@ namespace PoECoop.Sync
                 }
             }
 
-            EquipmentSoulbind soulbind = item.GetComponent<EquipmentSoulbind>();
+            EquipmentSoulbind soulbind = components.Soulbind;
             if (soulbind != null)
             {
                 h = Mix(Mix(Mix(h, 5UL), soulbind.BoundGuid), (ulong)soulbind.UnlockLevel);
@@ -312,7 +337,7 @@ namespace PoECoop.Sync
             }
             if (recipe.HasGrimoire)
             {
-                Grimoire grimoire = item.GetComponent<Grimoire>();
+                Grimoire grimoire = ComponentsOf(item).Grimoire;
                 if (grimoire != null)
                 {
                     if (!string.Equals(grimoire.PrimaryOwnerName, recipe.GrimoireOwner, StringComparison.Ordinal)
@@ -334,7 +359,7 @@ namespace PoECoop.Sync
             }
             if (recipe.HasSoulbind)
             {
-                EquipmentSoulbind soulbind = item.GetComponent<EquipmentSoulbind>();
+                EquipmentSoulbind soulbind = ComponentsOf(item).Soulbind;
                 if (soulbind != null)
                 {
                     DatabaseString name = soulbind.CachedBoundOwnerName;
@@ -388,7 +413,8 @@ namespace PoECoop.Sync
                 recipe.ModCounters = counters.ToArray();
             }
 
-            Grimoire grimoire = item.GetComponent<Grimoire>();
+            CachedComponents components = ComponentsOf(item);
+            Grimoire grimoire = components.Grimoire;
             if (grimoire != null)
             {
                 recipe.HasGrimoire = true;
@@ -411,7 +437,7 @@ namespace PoECoop.Sync
                 recipe.Spells = spells.ToArray();
             }
 
-            EquipmentSoulbind soulbind = item.GetComponent<EquipmentSoulbind>();
+            EquipmentSoulbind soulbind = components.Soulbind;
             if (soulbind != null)
             {
                 recipe.HasSoulbind = true;
@@ -723,6 +749,7 @@ namespace PoECoop.Sync
         private static void ClearCaches()
         {
             s_keys.Clear();
+            s_components.Clear();
             s_savedIndex.Clear();
             s_savedIndexFrame = -1;
         }
@@ -745,7 +772,7 @@ namespace PoECoop.Sync
             if (missing == null) return;
             foreach (Guid id in missing)
             {
-                if (_byId.TryGetValue(id, out Item item) && item != null) _byItem.Remove(item);
+                if (_byId.TryGetValue(id, out Item item) && !ReferenceEquals(item, null)) _byItem.Remove(item);
                 _byId.Remove(id);
                 _remoteCreated.Remove(id);
             }

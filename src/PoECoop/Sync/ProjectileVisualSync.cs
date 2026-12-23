@@ -43,7 +43,8 @@ namespace PoECoop.Sync
         private static ProjectileVisualSync s_instance;
 
         private readonly Session _session;
-        private readonly Dictionary<Projectile, HostProjectile> _hostByObject = new Dictionary<Projectile, HostProjectile>();
+        private readonly Dictionary<Projectile, HostProjectile> _hostByObject =
+            new Dictionary<Projectile, HostProjectile>(ReferenceEqualityComparer<Projectile>.Instance);
         private readonly Dictionary<int, HostProjectile> _hostById = new Dictionary<int, HostProjectile>();
         private readonly List<HostProjectile> _hostOrder = new List<HostProjectile>();
         private readonly Dictionary<int, GuestProjectile> _guest = new Dictionary<int, GuestProjectile>();
@@ -242,6 +243,7 @@ namespace PoECoop.Sync
             s_instance = this;
             session.GameMessage += OnGameMessage;
             session.PlayerJoined += OnPlayerJoined;
+            session.FullStateRequested += OnFullStateRequested;
             GameState.OnLevelLoaded += OnLevelChanged;
             GameState.OnLevelUnload += OnLevelChanged;
         }
@@ -250,12 +252,20 @@ namespace PoECoop.Sync
         {
             _session.GameMessage -= OnGameMessage;
             _session.PlayerJoined -= OnPlayerJoined;
+            _session.FullStateRequested -= OnFullStateRequested;
             GameState.OnLevelLoaded -= OnLevelChanged;
             GameState.OnLevelUnload -= OnLevelChanged;
             ClearHost();
             ClearGuestVisuals();
             DestroyStaging();
             if (s_instance == this) s_instance = null;
+        }
+
+        private void OnFullStateRequested(int playerId, long worldEpoch)
+        {
+            if (!_session.IsHost) return;
+            _nextSend = 0f;
+            _nextFullRefresh = 0f;
         }
 
         // ---- capture called by Patches/ProjectileVisualPatches.cs ----
@@ -944,6 +954,7 @@ namespace PoECoop.Sync
                     Pose = ReadPose(reader),
                 });
             }
+            reader.Finish();
             return message;
         }
 

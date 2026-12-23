@@ -344,6 +344,7 @@ namespace PoECoop.Sync
                 entries.Add(ReadNode(reader, 0, ref nodes, ref bytes));
                 if (bytes > MaxBatchBytes) throw new FormatException("combat log batch exceeds 32 KiB");
             }
+            reader.Finish();
 
             // TCP cannot reorder a live stream. Ignoring an older sequence also
             // protects the UI if a caller ever retries a batch after reconnecting.

@@ -78,6 +78,12 @@ namespace PoECoop.Sync
         private static readonly FieldInfo ProjectileBiasField = AccessTools.Field(typeof(TacticalProjectileTurnEvent), "initiativeBias");
         private static readonly Type TurnLockType =
             TurnLocksField != null ? TurnLocksField.FieldType.GetGenericArguments()[0] : null;
+        private static readonly ConstructorInfo TurnLockCtor =
+            TurnLockType != null
+                ? TurnLockType.GetConstructor(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                    null, new[] { typeof(object) }, null)
+                : null;
+        private static readonly Dictionary<Type, FieldInfo> s_delegateFields = new Dictionary<Type, FieldInfo>();
 
         private readonly Session _session;
         private readonly Dictionary<int, TacticalEvent> _events = new Dictionary<int, TacticalEvent>();
@@ -204,7 +210,10 @@ namespace PoECoop.Sync
             if (nativeLocks.Count > 0) nativeLocks.Clear();
             foreach (float remaining in locks)
             {
-                object entry = Activator.CreateInstance(TurnLockType, new object[] { new object() });
+                object[] args = { new object() };
+                object entry = TurnLockCtor != null
+                    ? TurnLockCtor.Invoke(args)
+                    : Activator.CreateInstance(TurnLockType, args);
                 TurnLockTimeoutField.SetValue(entry, Time.time + remaining);
                 nativeLocks.Add(entry);
             }
@@ -541,9 +550,13 @@ namespace PoECoop.Sync
 
         private static IEnumerable<T> UiDelegates<T>(object source) where T : class
         {
-            FieldInfo field = null;
-            for (Type type = source.GetType(); type != null && field == null; type = type.BaseType)
-                field = type.GetField("m_delegates", BindingFlags.Instance | BindingFlags.NonPublic);
+            Type sourceType = source.GetType();
+            if (!s_delegateFields.TryGetValue(sourceType, out FieldInfo field))
+            {
+                for (Type type = sourceType; type != null && field == null; type = type.BaseType)
+                    field = type.GetField("m_delegates", BindingFlags.Instance | BindingFlags.NonPublic);
+                s_delegateFields[sourceType] = field;
+            }
             if (!(field?.GetValue(source) is IEnumerable delegates)) yield break;
             var snapshot = new List<T>();
             foreach (object entry in delegates)

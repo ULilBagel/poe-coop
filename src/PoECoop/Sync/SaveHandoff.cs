@@ -59,12 +59,14 @@ namespace PoECoop.Sync
             session.PlayerJoined += OnPlayerJoined;
             session.PlayerLeft += OnPlayerLeft;
             session.GameMessage += OnGameMessage;
+            session.SessionReset += SyncSession;
             GameState.OnLevelLoaded += OnLevelLoaded;
         }
 
         public void Dispose()
         {
             GameState.OnLevelLoaded -= OnLevelLoaded;
+            _session.SessionReset -= SyncSession;
             _session.PlayerJoined -= OnPlayerJoined;
             _session.PlayerLeft -= OnPlayerLeft;
             _session.GameMessage -= OnGameMessage;
@@ -134,6 +136,7 @@ namespace PoECoop.Sync
 
         private void OnPlayerJoined(PlayerInfo player)
         {
+            SyncSession();
             if (!_session.IsHost) return;
             _waiting.Add(player.Id);
             _waitReason = null;

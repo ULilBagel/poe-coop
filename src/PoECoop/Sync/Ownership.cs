@@ -200,6 +200,7 @@ namespace PoECoop.Sync
                 Guid id = reader.Guid();
                 _owners[id] = reader.Int();
             }
+            reader.Finish();
             Changed();
         }
 

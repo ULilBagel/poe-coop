@@ -239,6 +239,7 @@ namespace PoECoop.Sync
             session.GameMessage += OnGameMessage;
             _playerJoined = _ => _nextFullRefresh = 0f;
             session.PlayerJoined += _playerJoined;
+            session.FullStateRequested += OnFullStateRequested;
             GameState.OnLevelLoaded += OnLevelLoaded;
             GameState.OnLevelUnload += OnLevelLoaded;
         }
@@ -247,6 +248,7 @@ namespace PoECoop.Sync
         {
             _session.GameMessage -= OnGameMessage;
             _session.PlayerJoined -= _playerJoined;
+            _session.FullStateRequested -= OnFullStateRequested;
             GameState.OnLevelLoaded -= OnLevelLoaded;
             GameState.OnLevelUnload -= OnLevelLoaded;
             if (_guestTargets.Count > 0) ClearMirroredEffects();
@@ -257,6 +259,13 @@ namespace PoECoop.Sync
             _changed.Clear();
             _sortNames.Clear();
             ClearPassLookups();
+        }
+
+        private void OnFullStateRequested(int playerId, long worldEpoch)
+        {
+            if (!_session.IsHost) return;
+            _nextSend = 0f;
+            _nextFullRefresh = 0f;
         }
 
         private void OnLevelLoaded(object sender, EventArgs e)

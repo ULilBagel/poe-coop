@@ -191,24 +191,6 @@ namespace PoECoop.Patches
         private static bool Prefix() => !Plugin.IsMirroring;
     }
 
-    [HarmonyPatch(typeof(WorldTime), nameof(WorldTime.AdvanceTimeByHours))]
-    internal static class WorldTime_AdvanceTimeByHours_HostOnly
-    {
-        private static bool Prefix() => !Plugin.IsMirroring;
-    }
-
-    [HarmonyPatch(typeof(WorldTime), nameof(WorldTime.AdvanceTime))]
-    internal static class WorldTime_AdvanceTime_HostOnly
-    {
-        private static bool Prefix() => !Plugin.IsMirroring;
-    }
-
-    [HarmonyPatch(typeof(WorldTime), nameof(WorldTime.AdvanceTimeToHour))]
-    internal static class WorldTime_AdvanceTimeToHour_HostOnly
-    {
-        private static bool Prefix() => !Plugin.IsMirroring;
-    }
-
     [HarmonyPatch(typeof(Stronghold), "Update")]
     internal static class Stronghold_Update_HostOnly
     {

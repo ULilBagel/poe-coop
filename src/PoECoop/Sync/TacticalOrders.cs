@@ -237,6 +237,7 @@ namespace PoECoop.Sync
                     ReadAbilityKey(reader, out abilityName, out displayId, out occurrence);
                     break;
             }
+            reader.Finish();
 
             PlayerRequests requests = RequestsFor(sender.Id);
             if (requestId > 0 && requests.Receipts.TryGetValue(requestId, out Receipt previous))
@@ -518,6 +519,7 @@ namespace PoECoop.Sync
             Kind kind = (Kind)reader.Byte();
             int requestId = reader.Int();
             Result result = (Result)reader.Byte();
+            reader.Finish();
             if (kind < Kind.FinishTurn || kind > Kind.Resync || result < Result.Accepted || result > Result.Invalid)
                 throw new FormatException("invalid tactical order result");
             if (result == Result.Accepted) return;

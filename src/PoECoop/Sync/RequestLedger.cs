@@ -57,11 +57,15 @@ namespace PoECoop.Sync
                 player = new PlayerLedger { WorldEpoch = command.WorldEpoch };
                 _players.Add(playerId, player);
             }
-            else if (player.WorldEpoch != command.WorldEpoch)
+            else if (command.WorldEpoch > player.WorldEpoch)
             {
                 player.Order.Clear();
                 player.Entries.Clear();
                 player.WorldEpoch = command.WorldEpoch;
+            }
+            else if (command.WorldEpoch < player.WorldEpoch)
+            {
+                return new RequestLookup { Status = RequestLookupStatus.New, Result = FlowResultCode.StaleWorld };
             }
 
             if (player.Entries.TryGetValue(command.RequestId, out Entry existing))

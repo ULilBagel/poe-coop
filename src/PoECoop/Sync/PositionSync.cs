@@ -47,7 +47,7 @@ namespace PoECoop.Sync
         private static PositionSync s_instance;
 
         private readonly Session _session;
-        private readonly HashSet<Mover> _handled = new HashSet<Mover>();
+        private readonly HashSet<Mover> _handled = new HashSet<Mover>(ReferenceEqualityComparer<Mover>.Instance);
 
         // Host: what was last sent for each character.
         private readonly Dictionary<Guid, Sent> _sent = new Dictionary<Guid, Sent>();
@@ -103,6 +103,7 @@ namespace PoECoop.Sync
             s_instance = this;
             session.GameMessage += OnGameMessage;
             session.PlayerJoined += OnPlayerJoined;
+            session.FullStateRequested += OnFullStateRequested;
             GameState.OnLevelLoaded += OnLevelLoaded;
             GameState.OnLevelUnload += OnLevelLoaded;
         }
@@ -113,6 +114,9 @@ namespace PoECoop.Sync
             GameState.OnLevelUnload -= OnLevelLoaded;
             _session.GameMessage -= OnGameMessage;
             _session.PlayerJoined -= OnPlayerJoined;
+            _session.FullStateRequested -= OnFullStateRequested;
+            _sceneMovers = null;
+            _nextInactiveScan = 0f;
             if (s_instance == this) s_instance = null;
         }
 
@@ -123,12 +127,22 @@ namespace PoECoop.Sync
             _forceFullRefresh = true;
         }
 
+        private void OnFullStateRequested(int playerId, long worldEpoch)
+        {
+            if (!_session.IsHost) return;
+            _nextSend = 0f;
+            _nextFullRefresh = 0f;
+            _forceFullRefresh = true;
+        }
+
         private void OnLevelLoaded(object sender, EventArgs e)
         {
             // Different level, different characters.
             _handled.Clear();
             _sent.Clear();
             _targets.Clear();
+            _sceneMovers = null;
+            _nextInactiveScan = 0f;
             _nextFullRefresh = 0f;
             _forceFullRefresh = true;
             _nextTargetPrune = 0f;
@@ -315,6 +329,7 @@ namespace PoECoop.Sync
                 target.Coasting = false;
                 if (sample.Speed > MovingSpeed) movingSlide = target.Slide;
             }
+            reader.Finish();
             if (movingSlide > 0f) PerfStats.Gauge("position.slide_ms", movingSlide * 1000f);
             PerfStats.Count("position.records", count);
             PerfStats.End("position.apply", started);

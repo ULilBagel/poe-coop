@@ -43,8 +43,8 @@ namespace PoECoop.Sync
         private readonly Session _session;
         private readonly Dictionary<Guid, Sample> _sent = new Dictionary<Guid, Sample>();
         private readonly Dictionary<Guid, Presentation> _presentations = new Dictionary<Guid, Presentation>();
-        private readonly Dictionary<Health, Sample> _latest = new Dictionary<Health, Sample>();
-        private readonly HashSet<Health> _pendingStandups = new HashSet<Health>();
+        private readonly Dictionary<Health, Sample> _latest = new Dictionary<Health, Sample>(ReferenceComparer.Instance);
+        private readonly HashSet<Health> _pendingStandups = new HashSet<Health>(ReferenceComparer.Instance);
 
         // Host: every Health that has started or been found by a scan; destroyed ones are pruned.
         private readonly List<Health> _tracked = new List<Health>();
@@ -101,6 +101,7 @@ namespace PoECoop.Sync
             s_instance = this;
             session.GameMessage += OnGameMessage;
             session.PlayerJoined += OnPlayerJoined;
+            session.FullStateRequested += OnFullStateRequested;
             GameState.OnLevelLoaded += OnLevelLoaded;
             GameState.OnLevelUnload += OnLevelLoaded;
         }
@@ -109,12 +110,20 @@ namespace PoECoop.Sync
         {
             _session.GameMessage -= OnGameMessage;
             _session.PlayerJoined -= OnPlayerJoined;
+            _session.FullStateRequested -= OnFullStateRequested;
             GameState.OnLevelLoaded -= OnLevelLoaded;
             GameState.OnLevelUnload -= OnLevelLoaded;
             if (s_instance == this) s_instance = null;
         }
 
         private void OnPlayerJoined(PlayerInfo player)
+        {
+            if (!_session.IsHost) return;
+            _nextSend = 0f;
+            _nextFullRefresh = 0f;
+        }
+
+        private void OnFullStateRequested(int playerId, long worldEpoch)
         {
             if (!_session.IsHost) return;
             _nextSend = 0f;
@@ -329,6 +338,7 @@ namespace PoECoop.Sync
                 if ((sample.Flags & ~15) != 0) throw new FormatException("vitals flags " + sample.Flags);
                 records.Add(new KeyValuePair<Guid, Sample>(id, sample));
             }
+            reader.Finish();
 
             if (epoch != _epoch)
             {

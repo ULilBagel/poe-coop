@@ -23,9 +23,6 @@ if [ ! -e "$game/PillarsOfEternity" ] && [ -f "$game/PillarsOfEternity.exe" ]; t
     exec "$repo/scripts/run-instance-proton.sh" "$role" "$@"
 fi
 
-# Unity refuses a second copy while boot.config has a single-instance line.
-grep -v '^single-instance' "$game/PillarsOfEternity_Data/boot.config" > "$dev/boot.config"
-
 case "$role" in
     host)
         # COOP_ISOLATE_HOST=1 gives the host its own folders too (no access to real saves).
@@ -46,6 +43,10 @@ case "$role" in
         ;;
 esac
 
+# Unity refuses a second copy while boot.config has a single-instance line.
+mkdir -p "$dev/$role"
+{ grep -v '^single-instance' "$game/PillarsOfEternity_Data/boot.config" || true; } > "$dev/$role/boot.config"
+
 if [ "$COOP_STEAM" = "1" ]; then
     set -- -steam "$@"
     if [ -n "$COOP_STEAM_NATIVE_DIR" ]; then
@@ -55,5 +56,5 @@ fi
 
 cd "$game"
 exec ./run_bepinex.sh ./PillarsOfEternity \
-    --doorstop-boot-config-override "$dev/boot.config" \
+    --doorstop-boot-config-override "$dev/$role/boot.config" \
     --coop-multi-instance --coop-log "$dev/$role.log" "$@"

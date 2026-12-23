@@ -72,20 +72,23 @@ namespace PoECoop.Net
             StartThread("PoECoop connect", () =>
             {
                 var client = new TcpClient(AddressFamily.InterNetwork);
+                IAsyncResult pending = null;
                 try
                 {
-                    var pending = client.BeginConnect(address, port, null, null);
+                    pending = client.BeginConnect(address, port, null, null);
                     if (!pending.AsyncWaitHandle.WaitOne(ConnectTimeoutMs))
                         throw new TimeoutException("no answer from " + address + ":" + port);
                     client.EndConnect(pending);
+                    try { pending.AsyncWaitHandle.Close(); } catch { }
+                    pending = null;
+                    Adopt(0, client);
                 }
                 catch (Exception ex)
                 {
-                    client.Close();
+                    try { client.Close(); } catch { }
+                    if (pending != null) try { pending.AsyncWaitHandle.Close(); } catch { }
                     Emit(TransportEventType.Disconnected, 0, null, Reason(ex));
-                    return;
                 }
-                Adopt(0, client);
             });
         }
 
@@ -147,7 +150,11 @@ namespace PoECoop.Net
                 catch { return; } // listener stopped
                 int id;
                 lock (_lock) id = _nextId++;
-                Adopt(id, client);
+                try { Adopt(id, client); }
+                catch
+                {
+                    try { client.Close(); } catch { }
+                }
             }
         }
 

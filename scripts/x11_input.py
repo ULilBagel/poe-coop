@@ -370,18 +370,22 @@ class X11:
             self.XTestFakeKeyEvent(self.display, code, int(pressed), 0)
             self.flush()
         keysym = self.XKeycodeToKeysym(self.display, code, 0)
-        modifier_names = {
-            "Shift_L": 1, "Shift_R": 1, "Caps_Lock": 2,
-            "Control_L": 4, "Control_R": 4,
-            "Alt_L": 8, "Alt_R": 8, "Meta_L": 8, "Meta_R": 8,
-            "Num_Lock": 16, "Super_L": 64, "Super_R": 64,
-            "Hyper_L": 64, "Hyper_R": 64, "ISO_Level3_Shift": 128,
-        }
-        mask = 0
-        for name, modifier_mask in modifier_names.items():
-            if keysym == self.XStringToKeysym(name.encode()):
-                mask = modifier_mask
-                break
+        modifier_masks = getattr(self, "_modifier_masks", None)
+        if modifier_masks is None:
+            modifier_names = {
+                "Shift_L": 1, "Shift_R": 1, "Caps_Lock": 2,
+                "Control_L": 4, "Control_R": 4,
+                "Alt_L": 8, "Alt_R": 8, "Meta_L": 8, "Meta_R": 8,
+                "Num_Lock": 16, "Super_L": 64, "Super_R": 64,
+                "Hyper_L": 64, "Hyper_R": 64, "ISO_Level3_Shift": 128,
+            }
+            modifier_masks = {}
+            for name, modifier_mask in modifier_names.items():
+                sym = self.XStringToKeysym(name.encode())
+                if sym:
+                    modifier_masks[sym] = modifier_mask
+            self._modifier_masks = modifier_masks
+        mask = modifier_masks.get(keysym, 0)
         if pressed:
             self.pressed_keys.add(code)
             self.state |= mask

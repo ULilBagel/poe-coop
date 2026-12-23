@@ -48,6 +48,8 @@ namespace PoECoop.Net
         private readonly Dictionary<CSteamID, Link> _bySteamId = new Dictionary<CSteamID, Link>();
         private readonly Queue<QueuedEvent> _events = new Queue<QueuedEvent>();
         private readonly List<Link> _timeoutScan = new List<Link>();
+        private readonly List<Link> _flushLinks = new List<Link>();
+        private readonly HashSet<Link> _flushBlocked = new HashSet<Link>();
         private int _sendPacketBudget = SendPacketsPerFrame;
         private int _sendByteBudget = SendBytesPerFrame;
         private byte[] _invalidPacketBuffer;
@@ -421,7 +423,8 @@ namespace PoECoop.Net
                 if (!available) return;
                 packetBudget--;
 
-                if (announced == 0 || announced > MaxMessageSize)
+                int maxChannelSize = channel == ControlChannel ? HelloSize : MaxMessageSize;
+                if (announced == 0 || announced > maxChannelSize)
                 {
                     RejectInvalidSizedPacket(channel, announced);
                     if (_disposed || (!_hosting && !_guest)) return;
@@ -611,41 +614,50 @@ namespace PoECoop.Net
                 if (link.Outgoing.Count != 0) { pending = true; break; }
             if (!pending) return;
 
-            var links = new List<Link>(_links.Values);
-            links.Sort((left, right) => left.Id.CompareTo(right.Id));
-            var blocked = new HashSet<Link>();
-            while (_sendPacketBudget > 0)
+            _flushLinks.Clear();
+            _flushLinks.AddRange(_links.Values);
+            _flushLinks.Sort((left, right) => left.Id.CompareTo(right.Id));
+            _flushBlocked.Clear();
+            try
             {
-                bool attempted = false;
-                bool sentAny = false;
-                foreach (var link in links)
+                while (_sendPacketBudget > 0)
                 {
-                    if (link.Closed || link.Outgoing.Count == 0 || blocked.Contains(link)) continue;
-                    attempted = true;
-                    OutgoingPacket packet = link.Outgoing.Peek();
-                    if (packet.Data.Length > _sendByteBudget) return;
-                    bool sent;
-                    try { sent = _backend.SendPacket(link.Remote, packet.Data, packet.Channel); }
-                    catch (Exception ex) { CloseLink(link, ex.Message, true); continue; }
-                    if (!sent)
+                    bool attempted = false;
+                    bool sentAny = false;
+                    foreach (var link in _flushLinks)
                     {
-                        // Retry this exact head packet next frame; never drop or reorder it.
-                        blocked.Add(link);
-                        continue;
-                    }
+                        if (link.Closed || link.Outgoing.Count == 0 || _flushBlocked.Contains(link)) continue;
+                        attempted = true;
+                        OutgoingPacket packet = link.Outgoing.Peek();
+                        if (packet.Data.Length > _sendByteBudget) return;
+                        bool sent;
+                        try { sent = _backend.SendPacket(link.Remote, packet.Data, packet.Channel); }
+                        catch (Exception ex) { CloseLink(link, ex.Message, true); continue; }
+                        if (!sent)
+                        {
+                            // Retry this exact head packet next frame; never drop or reorder it.
+                            _flushBlocked.Add(link);
+                            continue;
+                        }
 
-                    link.Outgoing.Dequeue();
-                    link.OutgoingBytes -= packet.Data.Length;
-                    link.OutgoingMessages--;
-                    link.LastSend = now;
-                    _sendPacketBudget--;
-                    _sendByteBudget -= packet.Data.Length;
-                    sentAny = true;
-                    if (packet.IsServerHello && link.Stage == LinkStage.ServerHelloQueued)
-                        ConnectLink(link);
-                    if (_sendPacketBudget == 0) break;
+                        link.Outgoing.Dequeue();
+                        link.OutgoingBytes -= packet.Data.Length;
+                        link.OutgoingMessages--;
+                        link.LastSend = now;
+                        _sendPacketBudget--;
+                        _sendByteBudget -= packet.Data.Length;
+                        sentAny = true;
+                        if (packet.IsServerHello && link.Stage == LinkStage.ServerHelloQueued)
+                            ConnectLink(link);
+                        if (_sendPacketBudget == 0) break;
+                    }
+                    if (!attempted || !sentAny) return;
                 }
-                if (!attempted || !sentAny) return;
+            }
+            finally
+            {
+                _flushLinks.Clear();
+                _flushBlocked.Clear();
             }
         }
 

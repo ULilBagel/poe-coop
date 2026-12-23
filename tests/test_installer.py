@@ -120,6 +120,16 @@ class Installer:
         self.assertEqual(target.read_text(), 'old')
         self.assertFalse((self.default / 'BepInEx').exists())
 
+    def test_linked_non_plugin_file(self):
+        target = self.home / 'linked-bepinex-target'
+        write(target, 'outside')
+        bepinex_dll = self.custom / 'BepInEx/core/BepInEx.dll'
+        bepinex_dll.parent.mkdir(parents=True)
+        bepinex_dll.symlink_to(target)
+        output = self.install(self.custom, success=False)
+        self.assertIn('symbolic link', output.lower())
+        self.assertEqual(target.read_text(), 'outside')
+
 
 class LinuxInstaller(Installer, unittest.TestCase):
     def test_native_launch_and_symlink(self):
@@ -130,6 +140,21 @@ class LinuxInstaller(Installer, unittest.TestCase):
         alias.symlink_to(self.steam)
         self.install()
         self.assertIn(str(self.custom), self.install(launch=True))
+
+    def test_launch_rejects_mistyped_game_dir(self):
+        (self.custom / 'PillarsOfEternity.exe').rename(self.custom / 'PillarsOfEternity')
+        self.install(self.custom)
+        output = self.install(self.home / 'does-not-exist', success=False, launch=True)
+        self.assertIn('not a pillars of eternity directory', output.lower())
+
+    def test_updater_rejects_invalid_tag(self):
+        env = dict(os.environ, HOME=str(self.home), GAME_DIR='')
+        result = subprocess.run(
+            ['sh', self.package / 'update-poecoop.sh', '--version', '../bad'],
+            env=env, cwd=self.home, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('invalid release tag', (result.stdout + result.stderr).lower())
 
 
 @unittest.skipUnless(shutil.which('pwsh'), 'PowerShell is optional')

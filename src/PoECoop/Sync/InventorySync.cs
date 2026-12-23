@@ -784,7 +784,14 @@ namespace PoECoop.Sync
                 page.Items.Add(record);
             }
             reader.Finish();
-            if (page.Epoch != _worldEpoch)
+            if (FlowCoordinator.IsInitialized)
+            {
+                long epoch = FlowCoordinator.WorldEpoch;
+                if (_worldEpoch != epoch)
+                    SetWorldState(epoch, _session.IsWorldReady && !FlowCoordinator.ApplyingWorldBarrier);
+                if (page.Epoch != _worldEpoch) return;
+            }
+            else if (page.Epoch != _worldEpoch)
             {
                 _worldEpoch = page.Epoch;
                 _assemblies.Clear();
@@ -811,7 +818,12 @@ namespace PoECoop.Sync
                 _assemblies[page.InventoryId] = assembly;
             }
             if (assembly.Pages.ContainsKey(page.Page)) return;
-            InventoryPage first = assembly.Pages.Count > 0 ? assembly.Pages[0] : page;
+            InventoryPage first = page;
+            foreach (InventoryPage existing in assembly.Pages.Values)
+            {
+                first = existing;
+                break;
+            }
             if (page.PageCount != first.PageCount || page.TotalItems != first.TotalItems || page.Kind != first.Kind
                 || page.Owner != first.Owner || page.MaxItems != first.MaxItems || page.Currency != first.Currency
                 || page.Supplies != first.Supplies || page.Flags != first.Flags)
@@ -1007,7 +1019,14 @@ namespace PoECoop.Sync
             }
             reader.Finish();
             foreach (Guid id in unique) if (!recipeIds.Contains(id)) throw new FormatException("missing equipment recipe");
-            if (record.Epoch != _worldEpoch)
+            if (FlowCoordinator.IsInitialized)
+            {
+                long epoch = FlowCoordinator.WorldEpoch;
+                if (_worldEpoch != epoch)
+                    SetWorldState(epoch, _session.IsWorldReady && !FlowCoordinator.ApplyingWorldBarrier);
+                if (record.Epoch != _worldEpoch) return;
+            }
+            else if (record.Epoch != _worldEpoch)
             {
                 _worldEpoch = record.Epoch;
                 _assemblies.Clear();

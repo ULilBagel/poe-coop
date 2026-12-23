@@ -15,7 +15,7 @@ namespace PoECoop.Sync
     /// then pushes the same state the game would have (code-survey.md, section 2).
     /// Covers move, attack, use, stop and abilities, including containers.
     /// </summary>
-    public sealed class Orders
+    public sealed class Orders : IDisposable
     {
         private enum Kind : byte
         {
@@ -44,7 +44,8 @@ namespace PoECoop.Sync
         private const int MaxStackStates = 64;
 
         private static Orders s_instance;
-        private static readonly HashSet<GenericAbility> UiTriggers = new HashSet<GenericAbility>();
+        private static readonly HashSet<GenericAbility> UiTriggers =
+            new HashSet<GenericAbility>(ReferenceEqualityComparer<GenericAbility>.Instance);
         private static readonly AccessTools.FieldRef<GenericAbility, bool> AbilityLaunching =
             AccessTools.FieldRefAccess<GenericAbility, bool>("m_activatedLaunching");
 
@@ -58,7 +59,21 @@ namespace PoECoop.Sync
             _ownership = ownership;
             s_instance = this;
             session.GameMessage += OnGameMessage;
+            session.SessionReset += OnSessionReset;
+            GameState.OnLevelUnload += OnLevelUnload;
         }
+
+        public void Dispose()
+        {
+            _session.GameMessage -= OnGameMessage;
+            _session.SessionReset -= OnSessionReset;
+            GameState.OnLevelUnload -= OnLevelUnload;
+            UiTriggers.Clear();
+            if (s_instance == this) s_instance = null;
+        }
+
+        private static void OnSessionReset() => UiTriggers.Clear();
+        private static void OnLevelUnload(object sender, EventArgs e) => UiTriggers.Clear();
 
         // ---- guest ----
 
@@ -475,6 +490,7 @@ namespace PoECoop.Sync
                     break;
                 default: throw new FormatException("order kind " + (byte)kind);
             }
+            reader.Finish();
 
             if (!GameState.IsInGameSession || GameState.IsLoading) return;
             PartyMemberAI member = Ownership.Find(who);
